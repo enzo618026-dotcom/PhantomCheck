@@ -571,6 +571,8 @@ fun ChatAssistantTab(
                     )
                 }
                 currentSessionId = createdId
+                // #598 B3 新會話建立即時推播（桌面會話列表秒級出現）
+                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("created", createdId)
                 createdId
             }
 
@@ -589,6 +591,8 @@ fun ChatAssistantTab(
                         db.chatDao().updateSessionTitle(sessionId, displayUserText.take(20))
                     }
                 }
+                // #598 B3 使用者訊息寫入後推播 activity（桌面正開同一會話時即時補齊）
+                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                 loadMessages(sessionId)
                 refreshSessionsOnly()
                 com.phantom.checker.util.GoalEngine.detectGoalCandidate(appCtx, displayUserText)?.let { cand ->
@@ -663,6 +667,7 @@ fun ChatAssistantTab(
                             )
                         )
                     }
+                    com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                     loadMessages(sessionId)
                     return@launch
                 }
@@ -1118,6 +1123,8 @@ fun ChatAssistantTab(
                     }
                     insertedId
                 }
+                // #600 A1 主回覆（含動作錯誤尾訊）已寫入 → 推播 activity，桌面同會話即時補齊
+                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                 loadMessages(sessionId)
                 if (parsed.ruleProposals.isNotEmpty()) {
                     pendingRuleQueue = pendingRuleQueue.filterNot { it.sessionId == sessionId } +
@@ -1548,6 +1555,8 @@ fun ChatAssistantTab(
                                                         createdAt = System.currentTimeMillis()
                                                     )
                                                 )
+                                                // #600 A1 使用者可見的記憶寫入回報 → 推播 activity
+                                                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                                             }
                                         }
                                         is com.phantom.checker.data.MemoryEngine.WriteOutcome.Deduplicated -> {
@@ -1563,6 +1572,8 @@ fun ChatAssistantTab(
                                                         createdAt = System.currentTimeMillis()
                                                     )
                                                 )
+                                                // #600 A1 同上：去重提示為使用者可見回覆
+                                                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                                             }
                                         }
                                         is com.phantom.checker.data.MemoryEngine.WriteOutcome.ConflictDetected -> {
@@ -1845,6 +1856,8 @@ fun ChatAssistantTab(
                             )
                         }
                     }
+                    // #600 A1 行事曆等即時補充回覆為使用者可見寫入 → 推播 activity
+                    com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sessionId)
                     loadMessages(sessionId)
                 }
                 if (resolvedSearchCard != null) {
@@ -1936,6 +1949,8 @@ fun ChatAssistantTab(
                                 AppDatabaseHolder.db(appCtx).chatDao().deleteSessionWithMessages(target.id)
                                 PhantomPrefs.clearChatRagSessionCache(appCtx, target.id)
                             }
+                            // #598 B3 刪除會話即時推播（桌面列表秒級消失並正確 fallback）
+                            com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("deleted", target.id)
                             if (currentSessionId == target.id) {
                                 currentSessionId = null
                                 messages = emptyList()
@@ -1984,6 +1999,8 @@ fun ChatAssistantTab(
                                     PhantomPrefs.clearChatRagSessionCache(appCtx, sid)
                                 }
                             }
+                            // #598 B3 清空全部會話即時推播（sessionId=0 代表列表整體變動）
+                            com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("deleted", 0L)
                             if (!isViewingProactiveRoom) {
                                 currentSessionId = null
                                 messages = emptyList()
@@ -2197,6 +2214,8 @@ fun ChatAssistantTab(
                                         createdAt = System.currentTimeMillis()
                                     )
                                 )
+                                // #600 A1 備忘規則確認回覆為使用者可見寫入 → 推播 activity
+                                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sid)
                                 ok
                             } else if (proposal.kind == AiRuleEntity.KIND_WHITELIST) {
                                 val upsertRes = WhitelistRuleHelper.upsertWhitelist(
@@ -2224,6 +2243,8 @@ fun ChatAssistantTab(
                                         createdAt = System.currentTimeMillis()
                                     )
                                 )
+                                // #600 A1 白名單規則確認回覆為使用者可見寫入 → 推播 activity
+                                com.phantom.checker.service.DesktopLinkClient.notifyChatChanged("activity", sid)
                                 ok
                             } else {
                                 val targetTagId = if (proposal.kind == AiRuleEntity.KIND_TAG && !proposal.tagName.isNullOrBlank()) {
