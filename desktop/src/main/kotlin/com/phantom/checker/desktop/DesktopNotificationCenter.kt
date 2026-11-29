@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
@@ -46,6 +47,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,15 +78,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.google.gson.Gson
+import com.phantom.checker.shared.ChatContextItemDto
 import com.phantom.checker.shared.LinkMsgType
 import com.phantom.checker.shared.MessageSummaryDto
+import com.phantom.checker.shared.QuotePromptTemplate
+import com.phantom.checker.shared.QuickReplySendReq
+import com.phantom.checker.shared.QuickReplySendRes
+import com.phantom.checker.shared.TodosListReq
+import com.phantom.checker.shared.TodosListRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 import java.awt.Toolkit
@@ -100,6 +111,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+
+/** #609 通知 bubble 直接回覆：解析 QUICK_REPLY_SEND_RES / ERROR 用（僅本檔使用） */
+private val NOTIF_GSON = Gson()
 
 /**
  * #497 桌面通知事件負載（供頂部橫幅、右下 Toast、懸浮助手氣泡共用，僅含既有鏡射欄位、嚴守隱私紅線）。
@@ -220,6 +234,8 @@ object DesktopNotificationBus {
         settings: DesktopSettings,
         onNativeTrayNotify: (title: String, body: String) -> Unit
     ) {
+        // #611 通知 dispatch 前懶檢查螢幕拓撲（事件驅動，非輪詢）
+        DesktopScreenMetrics.refreshTopology()
         val nowMs = System.currentTimeMillis()
         val appName = DesktopAppLabels.resolveLabel(msg.packageName, msg.appLabel)
         val preview = msg.preview.take(settings.previewLength)
@@ -535,6 +551,93 @@ internal fun primaryWorkAreaBounds(): Rectangle = runCatching {
  * 不可再重複乘除以 GraphicsConfiguration.defaultTransform.scaleX，否則在 Windows 125%/150% DPI 下會導致懸浮球與彈窗錯位。
  */
 internal object DesktopScreenMetrics {
+    data class ScreenInfo(val deviceId: String, val name: String, val bounds: Rectangle)
+
+    @Volatile private var cachedScreens: List<ScreenInfo> = emptyList()
+    @Volatile private var cachedAtMs: Long = 0L
+    private val _topology = MutableStateFlow(0)
+    val topology: StateFlow<Int> = _topology.asStateFlow()
+
+    /** 螢幕清單（含工作區 inset）；3 秒 TTL 僅為避免同一次操作重複查詢，非輪詢 */
+    fun screens(forceRefresh: Boolean = false): List<ScreenInfo> {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedScreens.isNotEmpty() && now - cachedAtMs < 3_000L) return cachedScreens
+        val toolkit = Toolkit.getDefaultToolkit()
+        val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
+        val list = runCatching {
+            ge.screenDevices.mapIndexed { idx, dev ->
+                val gc = dev.defaultConfiguration
+                val b = gc.bounds
+                val insets = runCatching { toolkit.getScreenInsets(gc) }.getOrNull()
+                val work = if (insets != null) {
+                    Rectangle(
+                        b.x + insets.left,
+                        b.y + insets.top,
+                        (b.width - insets.left - insets.right).coerceAtLeast(320),
+                        (b.height - insets.top - insets.bottom).coerceAtLeast(240)
+                    )
+                } else b
+                ScreenInfo(
+                    deviceId = runCatching { dev.getIDstring() }.getOrNull()?.takeIf { it.isNotBlank() } ?: "screen-$idx",
+                    name = "Screen ${idx + 1}",
+                    bounds = work
+                )
+            }
+        }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            cachedScreens = list
+            cachedAtMs = now
+        }
+        return cachedScreens
+    }
+
+    /** 設定頁開啟／拖曳結束／通知 dispatch 前呼叫；僅在裝置集合變動時遞增 topology（事件驅動、零輪詢） */
+    fun refreshTopology() {
+        val before = screens().map { it.deviceId }
+        val after = screens(forceRefresh = true).map { it.deviceId }
+        if (before != after) _topology.value = _topology.value + 1
+    }
+
+    fun primaryBounds(): Rectangle = screens().firstOrNull()?.bounds ?: primaryWorkAreaBounds()
+
+    fun screenForPoint(x: Int, y: Int): ScreenInfo? {
+        val list = screens()
+        list.firstOrNull { it.bounds.contains(x, y) }?.let { return it }
+        return list.minByOrNull { info ->
+            val b = info.bounds
+            val dx = (x - (b.x + b.width / 2)).toLong()
+            val dy = (y - (b.y + b.height / 2)).toLong()
+            dx * dx + dy * dy
+        }
+    }
+
+    fun deviceForPoint(x: Int, y: Int): String = screenForPoint(x, y)?.deviceId.orEmpty()
+
+    fun boundsForDevice(deviceId: String): Rectangle? =
+        screens().firstOrNull { it.deviceId == deviceId }?.bounds
+
+    /**
+     * #611 notifyScreenMode 四模式目標螢幕：PRIMARY／FOLLOW_ORB／FOLLOW_MOUSE／EXPLICIT:<deviceId>。
+     * 指向已消失的裝置時 fallback PRIMARY。
+     */
+    fun notifyTargetBounds(mode: String, orbCenter: Pair<Int, Int>? = null): Rectangle {
+        val list = screens()
+        val primary = list.firstOrNull()?.bounds ?: primaryWorkAreaBounds()
+        return when {
+            mode.startsWith("EXPLICIT:") -> {
+                val id = mode.removePrefix("EXPLICIT:")
+                boundsForDevice(id) ?: primary
+            }
+            mode == "FOLLOW_ORB" && orbCenter != null ->
+                screenForPoint(orbCenter.first, orbCenter.second)?.bounds ?: primary
+            mode == "FOLLOW_MOUSE" -> {
+                val p = runCatching { java.awt.MouseInfo.getPointerInfo()?.location }.getOrNull()
+                if (p != null) screenForPoint(p.x, p.y)?.bounds ?: primary else primary
+            }
+            else -> primary
+        }
+    }
+
     fun displayDensityAt(xLogical: Int, yLogical: Int): Float = runCatching {
         val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
         val devices = ge.screenDevices
@@ -558,6 +661,51 @@ internal object DesktopScreenMetrics {
 
     fun toWindowPosition(xLogical: Int, yLogical: Int): WindowPosition =
         WindowPosition(xLogical.dp, yLogical.dp)
+}
+
+/**
+ * #611 懸浮球位置記憶：Map<deviceId, "x,y">（JSON）。舊版 floatingOrbX/Y 讀入為主螢幕預設，保持回溯相容。
+ */
+internal object OrbPositionStore {
+    private val mapType = object : com.google.gson.reflect.TypeToken<Map<String, String>>() {}.type
+
+    fun read(raw: String): Map<String, String> = runCatching {
+        if (raw.isBlank()) emptyMap() else NOTIF_GSON.fromJson<Map<String, String>>(raw, mapType) ?: emptyMap()
+    }.getOrDefault(emptyMap())
+
+    private fun parsePoint(value: String): Pair<Int, Int>? {
+        val parts = value.split(',')
+        if (parts.size != 2) return null
+        val x = parts[0].trim().toIntOrNull() ?: return null
+        val y = parts[1].trim().toIntOrNull() ?: return null
+        return x to y
+    }
+
+    /** 開機解析：主螢幕記錄優先，其次任一仍存在螢幕，最後回退舊版 floatingOrbX/Y */
+    fun resolve(settings: DesktopSettings): Pair<Int, Int>? {
+        val map = read(settings.floatingOrbPositions)
+        val screens = DesktopScreenMetrics.screens()
+        screens.firstOrNull()?.let { primary -> map[primary.deviceId]?.let { return parsePoint(it) } }
+        screens.forEach { screen -> map[screen.deviceId]?.let { return parsePoint(it) } }
+        if (settings.floatingOrbX != Int.MIN_VALUE && settings.floatingOrbY != Int.MIN_VALUE) {
+            return settings.floatingOrbX to settings.floatingOrbY
+        }
+        return null
+    }
+
+    /** 拖曳結束寫回所在螢幕記錄（同時更新舊欄位供降版相容） */
+    fun persist(x: Int, y: Int, orbWinDp: Int) {
+        val device = DesktopScreenMetrics.deviceForPoint(x + orbWinDp / 2, y + orbWinDp / 2)
+        DesktopSettingsStore.update { current ->
+            val map = read(current.floatingOrbPositions).toMutableMap()
+            if (device.isNotBlank()) map[device] = "$x,$y"
+            current.copy(
+                floatingOrbX = x,
+                floatingOrbY = y,
+                floatingOrbPositions = NOTIF_GSON.toJson(map)
+            )
+        }
+    }
 }
 
 /**
@@ -613,7 +761,10 @@ fun DesktopToastOverlayWindow(
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
 
-    val bounds = remember(current.seq) { primaryWorkAreaBounds() }
+    val bounds = remember(current.seq, settings.notifyScreenMode) {
+        // #611 依 notifyScreenMode 決定目標螢幕（單螢幕＝主螢幕，與舊版零差異）
+        DesktopScreenMetrics.notifyTargetBounds(settings.notifyScreenMode)
+    }
     val toastW = settings.toastWidthDp.coerceIn(280, 480)
     val toastH = settings.toastHeightDp.coerceIn(84, 180)
     val marginDp = 18
@@ -827,23 +978,10 @@ fun DesktopToastOverlayWindow(
     }
 }
 
-internal fun allMonitorWorkAreas(): List<Rectangle> = runCatching {
-    val toolkit = java.awt.Toolkit.getDefaultToolkit()
-    val ge = GraphicsEnvironment.getLocalGraphicsEnvironment()
-    ge.screenDevices.map { dev ->
-        val gc = dev.defaultConfiguration
-        val b = gc.bounds
-        val insets = runCatching { toolkit.getScreenInsets(gc) }.getOrNull()
-        if (insets != null) {
-            Rectangle(
-                b.x + insets.left,
-                b.y + insets.top,
-                (b.width - insets.left - insets.right).coerceAtLeast(320),
-                (b.height - insets.top - insets.bottom).coerceAtLeast(240)
-            )
-        } else b
-    }.ifEmpty { listOf(primaryWorkAreaBounds()) }
-}.getOrDefault(listOf(primaryWorkAreaBounds()))
+internal fun allMonitorWorkAreas(): List<Rectangle> {
+    val screens = DesktopScreenMetrics.screens().map { it.bounds }
+    return screens.ifEmpty { listOf(primaryWorkAreaBounds()) }
+}
 
 internal fun workAreaContaining(x: Int, y: Int): Rectangle {
     val monitors = allMonitorWorkAreas()
@@ -926,29 +1064,17 @@ fun DesktopFloatingAssistantWindow(
     val orbSize = settings.floatingOrbSizeDp.coerceIn(28, 56)
     val orbWinDp = orbSize + 18
 
+    // #611 依螢幕記憶還原位置；無記錄時沿用舊版主螢幕右下預設
+    val savedOrb = remember {
+        OrbPositionStore.resolve(settings)?.let { (sx, sy) ->
+            clampToAllMonitors(sx, sy, orbWinDp, orbWinDp)
+        }
+    }
     var orbX by remember {
-        mutableIntStateOf(
-            if (settings.floatingOrbX != Int.MIN_VALUE) {
-                clampToAllMonitors(
-                    settings.floatingOrbX,
-                    settings.floatingOrbY.takeIf { it != Int.MIN_VALUE } ?: initialBounds.y,
-                    orbWinDp,
-                    orbWinDp
-                ).first
-            } else initialBounds.x + initialBounds.width - orbWinDp - 8
-        )
+        mutableIntStateOf(savedOrb?.first ?: (initialBounds.x + initialBounds.width - orbWinDp - 8))
     }
     var orbY by remember {
-        mutableIntStateOf(
-            if (settings.floatingOrbY != Int.MIN_VALUE) {
-                clampToAllMonitors(
-                    settings.floatingOrbX.takeIf { it != Int.MIN_VALUE } ?: initialBounds.x,
-                    settings.floatingOrbY,
-                    orbWinDp,
-                    orbWinDp
-                ).second
-            } else initialBounds.y + initialBounds.height - orbWinDp - 102
-        )
+        mutableIntStateOf(savedOrb?.second ?: (initialBounds.y + initialBounds.height - orbWinDp - 102))
     }
     // Non-observable drag coordinate holder so dragging/snapping updates WindowPosition directly with zero recomposition
     val dragState = remember { OrbDragState(orbX, orbY) }
@@ -1023,11 +1149,44 @@ fun DesktopFloatingAssistantWindow(
         if (parsed.isEmpty()) listOf("ai", "main", "search", "todos", "dnd", "note", "clipboard", "settings") else parsed.take(8)
     }
 
+    // #610 mini chat 圖片附件與逾期待辦數（一次性查詢，零新增輪詢）
+    var pendingImageDataUri by remember { mutableStateOf<String?>(null) }
+    var overdueTodoCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(aiExpanded, serverState.connectedPhones.size) {
+        if (!aiExpanded || serverState.connectedPhones.isEmpty()) return@LaunchedEffect
+        val reqId = UUID.randomUUID().toString()
+        if (!server.sendCommand(LinkMsgType.TODOS_LIST, reqId, TodosListReq())) return@LaunchedEffect
+        val resEnv = withTimeoutOrNull(5_000L) {
+            server.events.first { it.reqId == reqId && it.type == LinkMsgType.TODOS_LIST_RES }
+        } ?: return@LaunchedEffect
+        val res = runCatching { NOTIF_GSON.fromJson(resEnv.payloadJson, TodosListRes::class.java) }.getOrNull()
+            ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        overdueTodoCount = res.items.count { !it.isDone && it.dueAt in 1..now }
+    }
+
     fun sendOrQueueChat(rawText: String) {
         val text = rawText.trim()
         if (text.isBlank() || chatSending) return
+        val image = pendingImageDataUri
         chatInput = ""
-        scope.launch { DesktopChatState.send(text) }
+        pendingImageDataUri = null
+        scope.launch { DesktopChatState.send(text, image) }
+    }
+
+    fun quoteLatestToOrb() {
+        val msg = hoverLatestMsg ?: return
+        DesktopChatState.addPendingQuote(
+            ChatContextItemDto(
+                id = msg.id,
+                appLabel = DesktopAppLabels.resolveLabel(msg.packageName, msg.appLabel),
+                sender = msg.sender,
+                time = msg.timestamp,
+                snippet = QuotePromptTemplate.singleLine(msg.preview, QuotePromptTemplate.SNIPPET_MAX_CHARS),
+                riskLabel = msg.riskLabel,
+                tags = emptyList()
+            )
+        )
     }
 
     fun executeRadialAction(actionKey: String) {
@@ -1092,7 +1251,30 @@ fun DesktopFloatingAssistantWindow(
 
     var snapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
+    // #611 熱插拔防禦：螢幕拓撲變動且懸浮球所在螢幕消失 → 按比例遷移主螢幕（事件驅動，零輪詢）
+    val screenTopology by DesktopScreenMetrics.topology.collectAsState()
+    LaunchedEffect(screenTopology) {
+        if (screenTopology == 0) return@LaunchedEffect
+        val screens = DesktopScreenMetrics.screens()
+        if (screens.isEmpty()) return@LaunchedEffect
+        val cx = orbX + orbWinDp / 2
+        val cy = orbY + orbWinDp / 2
+        if (screens.none { it.bounds.contains(cx, cy) }) {
+            val primary = screens.first().bounds
+            val nx = (primary.x + primary.width * 0.82f).toInt()
+            val ny = (primary.y + primary.height * 0.72f).toInt()
+            orbX = nx
+            orbY = ny
+            dragState.x = nx
+            dragState.y = ny
+            floatingState.position = DesktopScreenMetrics.toWindowPosition(nx, ny)
+            OrbPositionStore.persist(nx, ny, orbWinDp)
+        }
+    }
+
     fun finishDragAndSnap() {
+        // #611 拖曳結束刷新螢幕拓撲（多螢幕配置可能已變）
+        DesktopScreenMetrics.refreshTopology()
         val curX = dragState.x
         val curY = dragState.y
         val mon = workAreaContaining(curX + orbWinDp / 2, curY + orbWinDp / 2)
@@ -1108,7 +1290,7 @@ fun DesktopFloatingAssistantWindow(
             floatingState.position = DesktopScreenMetrics.toWindowPosition(finalX, finalY)
             orbX = finalX
             orbY = finalY
-            DesktopSettingsStore.update { it.copy(floatingOrbX = finalX, floatingOrbY = finalY) }
+            OrbPositionStore.persist(finalX, finalY, orbWinDp)
             return
         }
         val leftDist = (curX - (mon.x + marginDp)).coerceAtLeast(0)
@@ -1134,7 +1316,7 @@ fun DesktopFloatingAssistantWindow(
             floatingState.position = DesktopScreenMetrics.toWindowPosition(targetX, targetY)
             orbX = targetX
             orbY = targetY
-            DesktopSettingsStore.update { it.copy(floatingOrbX = targetX, floatingOrbY = targetY) }
+            OrbPositionStore.persist(targetX, targetY, orbWinDp)
         } else {
             val startX = curX.toFloat()
             val startY = curY.toFloat()
@@ -1160,7 +1342,7 @@ fun DesktopFloatingAssistantWindow(
                     floatingState.position = DesktopScreenMetrics.toWindowPosition(targetX, targetY)
                     orbX = targetX
                     orbY = targetY
-                    DesktopSettingsStore.update { it.copy(floatingOrbX = targetX, floatingOrbY = targetY) }
+                    OrbPositionStore.persist(targetX, targetY, orbWinDp)
                 } finally {
                     dragState.isDragging = false
                 }
@@ -1202,11 +1384,23 @@ fun DesktopFloatingAssistantWindow(
                     )
                 ) {
                     val compactHeader = settings.floatingChatHeaderSize == FloatingChatHeaderSize.COMPACT
-                    val quickPrompts = listOf(
-                        DesktopStrings.t("今日訊息摘要", "Today's summary") to DesktopStrings.t("請摘要我今天的訊息重點與未讀數", "Summarize my messages today and unread count"),
-                        DesktopStrings.t("可疑/詐騙檢查", "Scam check") to DesktopStrings.t("今天有可疑或詐騙訊息嗎？", "Are there any suspicious or scam messages today?"),
-                        DesktopStrings.t("重要待辦", "Action items") to DesktopStrings.t("幫我整理今天訊息中的待辦事項", "Extract action items from today's messages")
-                    )
+                    // #610 動態建議 chips（純本機規則；無資料時 fallback 既有 3 顆）
+                    val activeSessionTitle = chatSessions.firstOrNull { it.id == chatSessionId }?.title
+                        ?: chatSessions.firstOrNull()?.title.orEmpty()
+                    val suggestionList = remember(hoverStats, overdueTodoCount, activeSessionTitle) {
+                        OrbSuggestionRules.build(
+                            OrbSuggestionInput(
+                                unreadToday = hoverStats?.unread ?: 0,
+                                riskToday = (hoverStats?.scam ?: 0) + (hoverStats?.suspicious ?: 0) + (hoverStats?.warning ?: 0),
+                                overdueTodos = overdueTodoCount,
+                                latestSessionTitle = activeSessionTitle
+                            )
+                        )
+                    }
+                    val quickPrompts = suggestionList.map { suggestion ->
+                        DesktopStrings.orbSuggestionLabel(suggestion) to
+                            DesktopStrings.orbSuggestionPrompt(suggestion, activeSessionTitle)
+                    }
                     if (compactHeader) {
                         // #606 COMPACT 標頭（6+28+4+28+6 = 72dp）：28dp 圖示鈕＋單列 chip rail，
                         // 會話 chips（take(6)）與三顆建議 prompt 全數保留；STANDARD 可回復舊觀感。
@@ -1282,6 +1476,16 @@ fun DesktopFloatingAssistantWindow(
                                     accentColor = accentColor,
                                     enabled = !chatSending
                                 ) { sendOrQueueChat(prompt) }
+                            }
+                            if (hoverLatestMsg != null) {
+                                item(key = "quote-latest") {
+                                    CompactChip(
+                                        selected = false,
+                                        label = DesktopStrings.chatQuoteLatest,
+                                        tokens = tokens,
+                                        accentColor = accentColor
+                                    ) { quoteLatestToOrb() }
+                                }
                             }
                         }
                     } else {
@@ -1361,6 +1565,20 @@ fun DesktopFloatingAssistantWindow(
                                     onClick = { sendOrQueueChat(prompt) },
                                     label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 )
+                            }
+                            if (hoverLatestMsg != null) {
+                                item(key = "quote-latest") {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { quoteLatestToOrb() },
+                                        label = {
+                                            Text(
+                                                DesktopStrings.chatQuoteLatest,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1476,6 +1694,22 @@ fun DesktopFloatingAssistantWindow(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     if (isUser) {
+                                        if (b.imageDataUri.isNotBlank()) {
+                                            val bmp = remember(b.imageDataUri) {
+                                                DesktopImageAttachment.decodeDataUri(b.imageDataUri)
+                                            }
+                                            if (bmp != null) {
+                                                androidx.compose.foundation.Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = null,
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(max = 120.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = b.content,
                                             style = chatTextStyle,
@@ -1528,7 +1762,48 @@ fun DesktopFloatingAssistantWindow(
                         onRemove = { DesktopChatState.removePendingQuote(it) },
                         compact = true
                     )
+                    // #610 圖片附件預覽 chip（送出後清空，可單獨移除）
+                    pendingImageDataUri?.let { uri ->
+                        val preview = remember(uri) { DesktopImageAttachment.decodeDataUri(uri) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (preview != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = preview,
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                                )
+                            }
+                            Text(
+                                text = DesktopStrings.imageAttached,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "✕",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                                modifier = Modifier
+                                    .clickable { pendingImageDataUri = null }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                        TextButton(
+                            onClick = {
+                                val uri = runCatching { DesktopImageAttachment.pickImageDataUri() }.getOrNull()
+                                if (uri != null) pendingImageDataUri = uri
+                            },
+                            enabled = !chatSending,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) { Text("🖼", style = MaterialTheme.typography.bodySmall) }
                         OutlinedTextField(
                             value = chatInput,
                             onValueChange = { chatInput = it },
@@ -1731,8 +2006,9 @@ fun DesktopFloatingAssistantWindow(
     val currentBubble = bubbleEvent
     if (!aiExpanded && !radialOpen && !dragState.isDragging && (currentBubble != null || orbHovered)) {
         val isBubbleMode = currentBubble != null
-        val auxWDp = if (isBubbleMode) 280 else 192
-        val auxHDp = if (isBubbleMode) maxOf(orbSize + 24, 108) else 68
+        // #609 bubble 直接回覆：bubble 模式固定較高幾何（進入模式時一次決定，hover/bubble 期間不再變動）
+        val auxWDp = if (isBubbleMode) 300 else 192
+        val auxHDp = if (isBubbleMode) maxOf(orbSize + 24, 176) else 68
         val gapDp = 8
         val auxX = (if (isOnRightHalf) orbX - auxWDp - gapDp else orbX + orbWinDp + gapDp)
             .coerceIn(activeMonitor.x, (activeMonitor.x + activeMonitor.width - auxWDp).coerceAtLeast(activeMonitor.x))
@@ -1748,13 +2024,15 @@ fun DesktopFloatingAssistantWindow(
             auxState.size = DpSize(auxWDp.dp, auxHDp.dp)
         }
 
+        key(isBubbleMode) {
         Window(
             onCloseRequest = { DesktopNotificationBus.clearFloatingBubble() },
             state = auxState,
             undecorated = true,
             transparent = true,
             resizable = false,
-            focusable = false,
+            // #609 bubble 直接回覆需鍵盤輸入：僅 bubble 模式取得焦點，hover 卡維持不搶焦點
+            focusable = isBubbleMode,
             alwaysOnTop = true,
             title = DesktopStrings.floatingAssistantTitle
         ) {
@@ -1771,32 +2049,170 @@ fun DesktopFloatingAssistantWindow(
                         contentAlignment = if (isOnBottomHalf) Alignment.BottomCenter else Alignment.TopCenter
                     ) {
                         if (currentBubble != null) {
+                            val bubble = currentBubble
                             val displayText = when (settings.floatingBubbleContent) {
-                                FloatingBubbleContent.APP_ONLY -> currentBubble.appLabel
-                                FloatingBubbleContent.SENDER_PREVIEW -> "${currentBubble.sender}: ${currentBubble.preview.take(48)}"
-                                FloatingBubbleContent.FULL_PREVIEW -> "${currentBubble.appLabel} · ${currentBubble.sender}\n${currentBubble.preview.take(settings.previewLength)}"
+                                FloatingBubbleContent.APP_ONLY -> bubble.appLabel
+                                FloatingBubbleContent.SENDER_PREVIEW -> "${bubble.sender}: ${bubble.preview.take(48)}"
+                                FloatingBubbleContent.FULL_PREVIEW -> "${bubble.appLabel} · ${bubble.sender}\n${bubble.preview.take(settings.previewLength)}"
                             }
-                            Box(
+                            var replyDraft by remember(bubble.seq) { mutableStateOf("") }
+                            var replyPendingText by remember(bubble.seq) { mutableStateOf("") }
+                            var replyReqId by remember(bubble.seq) { mutableStateOf<String?>(null) }
+                            var replyEcho by remember(bubble.seq) { mutableStateOf<String?>(null) }
+                            var replyError by remember(bubble.seq) { mutableStateOf<String?>(null) }
+                            val online = serverState.connectedPhones.isNotEmpty()
+                            val hasSession = bubble.conversationKey.isNotBlank() && bubble.sender.isNotBlank()
+                            val canReply = online && hasSession
+                            val replyBusy = replyReqId != null
+
+                            fun submitReply() {
+                                val txt = replyDraft.trim()
+                                if (txt.isEmpty() || replyBusy || !canReply) return
+                                val reqId = UUID.randomUUID().toString()
+                                replyPendingText = txt
+                                replyReqId = reqId
+                                replyError = null
+                                replyEcho = null
+                                scope.launch {
+                                    val sent = server.sendCommand(
+                                        LinkMsgType.QUICK_REPLY_SEND,
+                                        reqId,
+                                        QuickReplySendReq(
+                                            packageName = bubble.packageName,
+                                            sender = bubble.sender,
+                                            conversationKey = bubble.conversationKey,
+                                            text = txt
+                                        )
+                                    )
+                                    if (!sent) {
+                                        replyReqId = null
+                                        replyError = DesktopStrings.commandNotSentDisconnected
+                                    }
+                                }
+                            }
+
+                            // #609 錯誤碼浮出／成功本地 echo（同 reqId 比對，非靜默）
+                            LaunchedEffect(bubble.seq) {
+                                server.events.collect { env ->
+                                    val mine = replyReqId ?: return@collect
+                                    if (env.reqId != mine) return@collect
+                                    when (env.type) {
+                                        LinkMsgType.QUICK_REPLY_SEND_RES -> {
+                                            val res = runCatching { NOTIF_GSON.fromJson(env.payloadJson, QuickReplySendRes::class.java) }.getOrNull()
+                                            replyReqId = null
+                                            if (res != null && res.ok) {
+                                                replyEcho = replyPendingText
+                                                replyDraft = ""
+                                            } else {
+                                                val code = res?.errorCode.orEmpty()
+                                                val msg = res?.errorMessage.orEmpty()
+                                                replyError = when {
+                                                    code.isNotBlank() && msg.isNotBlank() -> "$code: $msg"
+                                                    code.isNotBlank() -> code
+                                                    msg.isNotBlank() -> msg
+                                                    else -> DesktopStrings.replyFailed
+                                                }
+                                            }
+                                        }
+                                        LinkMsgType.ERROR -> {
+                                            val err = runCatching {
+                                                NOTIF_GSON.fromJson(env.payloadJson, com.phantom.checker.shared.ErrorPayload::class.java)
+                                            }.getOrNull()
+                                            replyReqId = null
+                                            replyError = DesktopStrings.classifiedError(err?.errorCode.orEmpty())
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(popupBgColor)
                                     .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                     .hoverable(bubbleHoverSource)
-                                    .clickable {
-                                        DesktopNotificationBus.clearFloatingBubble()
-                                        DesktopNotificationBus.clearFloatingBadge()
-                                        onOpenConversation(currentBubble)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = displayText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.textPrimary,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            DesktopNotificationBus.clearFloatingBubble()
+                                            DesktopNotificationBus.clearFloatingBadge()
+                                            onOpenConversation(bubble)
+                                        }
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = replyDraft,
+                                        onValueChange = { replyDraft = it },
+                                        singleLine = true,
+                                        enabled = canReply && !replyBusy,
+                                        placeholder = {
+                                            Text(
+                                                text = DesktopStrings.replyInlinePlaceholder,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        textStyle = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 36.dp)
+                                            .onPreviewKeyEvent { ev ->
+                                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter && !ev.isShiftPressed) {
+                                                    submitReply()
+                                                    true
+                                                } else false
+                                            }
+                                    )
+                                    TextButton(
+                                        onClick = { submitReply() },
+                                        enabled = canReply && !replyBusy && replyDraft.isNotBlank()
+                                    ) {
+                                        Text(DesktopStrings.replySend, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                when {
+                                    !online -> Text(
+                                        text = DesktopStrings.replyUnavailableOffline,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textMuted
+                                    )
+                                    !hasSession -> Text(
+                                        text = DesktopStrings.replyUnavailableNoSession,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.textMuted
+                                    )
+                                }
+                                replyEcho?.let { echo ->
+                                    Text(
+                                        text = "✓ ${DesktopStrings.replySentPrefix}$echo",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.success,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                replyError?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tokens.error,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         } else {
                             // #528 6 Customizable Hover Actions (184dp glass card)
@@ -1875,6 +2291,7 @@ fun DesktopFloatingAssistantWindow(
                     }
                 }
             }
+        }
         }
     }
 }
