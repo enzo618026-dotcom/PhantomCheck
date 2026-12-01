@@ -337,7 +337,7 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
     suspend fun paged(limit: Int, offset: Int): List<MessageEntity>
 
-    @Query("SELECT * FROM messages WHERE isRead = 0 ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM messages WHERE isOwn = 0 AND isRead = 0 ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
     suspend fun unreadPaged(limit: Int, offset: Int): List<MessageEntity>
 
     @Query("SELECT * FROM messages WHERE isStarred = 1 ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
@@ -2180,9 +2180,11 @@ interface GroupReportDao {
         GoalProgressEntity::class,
         WatchTopicEntity::class,
         GroupReportTargetEntity::class,
-        GroupReportEntity::class
+        GroupReportEntity::class,
+        ScheduledActionEntity::class,
+        ScheduledReplyEntity::class
     ],
-    version = 25,
+    version = 27,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -2208,6 +2210,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun goalDao(): GoalDao
     abstract fun watchTopicDao(): WatchTopicDao
     abstract fun groupReportDao(): GroupReportDao
+    abstract fun scheduledActionDao(): ScheduledActionDao
+    abstract fun scheduledReplyDao(): ScheduledReplyDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -2741,5 +2745,180 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `referencedMessageIds` TEXT NOT NULL DEFAULT ''")
             }
         }
+
+        /** #659 Gemini 式排程任務非破壞性遷移 25→26：新增 scheduled_actions 表 */
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_actions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `prompt` TEXT NOT NULL,
+                        `cadence` TEXT NOT NULL,
+                        `scheduledAt` INTEGER NOT NULL,
+                        `nextRunAt` INTEGER NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `lastRunAt` INTEGER NOT NULL,
+                        `lastResultDigest` TEXT NOT NULL,
+                        `useNetwork` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_scheduled_actions_isEnabled_nextRunAt` ON `scheduled_actions` (`isEnabled`, `nextRunAt`)"
+                )
+            }
+        }
+
+        /** #660 排程回覆佇列非破壞性遷移 26→27：新增 scheduled_replies 表 */
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_replies` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sessionKey` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appLabel` TEXT NOT NULL,
+                        `sender` TEXT NOT NULL,
+                        `conversationKey` TEXT NOT NULL,
+                        `draftText` TEXT NOT NULL,
+                        `sendAt` INTEGER NOT NULL,
+                        `isSent` INTEGER NOT NULL,
+                        `attemptCount` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_scheduled_replies_isSent_sendAt` ON `scheduled_replies` (`isSent`, `sendAt`)"
+                )
+            }
+        }
     }
+}
+
+@Entity(
+    tableName = "scheduled_actions",
+    indices = [Index(value = ["isEnabled", "nextRunAt"])]
+)
+data class ScheduledActionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val prompt: String,
+    val cadence: String,
+    val scheduledAt: Long,
+    val nextRunAt: Long,
+    val isEnabled: Boolean = true,
+    val lastRunAt: Long = 0L,
+    val lastResultDigest: String = "",
+    val useNetwork: Boolean = true
+) {
+    companion object {
+        const val CADENCE_DAILY = "daily"
+        const val CADENCE_WEEKLY = "weekly"
+        const val CADENCE_MONTHLY = "monthly"
+        const val CADENCE_ONCE = "once"
+    }
+}
+
+@Dao
+interface ScheduledActionDao {
+    @Query("SELECT * FROM scheduled_actions ORDER BY isEnabled DESC, nextRunAt ASC, id DESC")
+    suspend fun all(): List<ScheduledActionEntity>
+
+    @Query("SELECT * FROM scheduled_actions ORDER BY isEnabled DESC, nextRunAt ASC, id DESC")
+    fun observeAll(): Flow<List<ScheduledActionEntity>>
+
+    @Query("SELECT * FROM scheduled_actions WHERE isEnabled = 1 ORDER BY nextRunAt ASC")
+    suspend fun enabled(): List<ScheduledActionEntity>
+
+    @Query("SELECT * FROM scheduled_actions WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): ScheduledActionEntity?
+
+    @Query("SELECT COUNT(*) FROM scheduled_actions")
+    suspend fun count(): Int
+
+    @Insert
+    suspend fun insert(entity: ScheduledActionEntity): Long
+
+    @Update
+    suspend fun update(entity: ScheduledActionEntity)
+
+    @Query("UPDATE scheduled_actions SET isEnabled = :enabled, nextRunAt = :nextRunAt WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean, nextRunAt: Long)
+
+    @Query(
+        "UPDATE scheduled_actions SET lastRunAt = :lastRunAt, nextRunAt = :nextRunAt, " +
+            "isEnabled = :isEnabled, lastResultDigest = :lastResultDigest WHERE id = :id"
+    )
+    suspend fun markRun(
+        id: Long,
+        lastRunAt: Long,
+        nextRunAt: Long,
+        isEnabled: Boolean,
+        lastResultDigest: String
+    )
+
+    @Query("DELETE FROM scheduled_actions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Entity(
+    tableName = "scheduled_replies",
+    indices = [Index(value = ["isSent", "sendAt"])]
+)
+data class ScheduledReplyEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionKey: String,
+    val packageName: String,
+    val appLabel: String = "",
+    val sender: String,
+    val conversationKey: String = "",
+    val draftText: String,
+    val sendAt: Long,
+    val isSent: Boolean = false,
+    val attemptCount: Int = 0,
+    val status: String = STATUS_PENDING,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_SENT = "sent"
+        const val STATUS_NEEDS_CONFIRM = "needs_confirm"
+        const val STATUS_EXPIRED = "expired"
+        const val STATUS_CANCELLED = "cancelled"
+    }
+}
+
+@Dao
+interface ScheduledReplyDao {
+    @Query("SELECT * FROM scheduled_replies WHERE isSent = 0 ORDER BY sendAt ASC")
+    suspend fun pending(): List<ScheduledReplyEntity>
+
+    @Query(
+        "SELECT * FROM scheduled_replies WHERE isSent = 0 AND packageName = :packageName " +
+            "AND conversationKey = :conversationKey ORDER BY sendAt ASC"
+    )
+    fun observePendingForConversation(
+        packageName: String,
+        conversationKey: String
+    ): Flow<List<ScheduledReplyEntity>>
+
+    @Query("SELECT * FROM scheduled_replies WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): ScheduledReplyEntity?
+
+    @Insert
+    suspend fun insert(entity: ScheduledReplyEntity): Long
+
+    @Query("UPDATE scheduled_replies SET isSent = 1, status = 'sent', attemptCount = :attemptCount WHERE id = :id")
+    suspend fun markSent(id: Long, attemptCount: Int)
+
+    @Query("UPDATE scheduled_replies SET status = :status, attemptCount = :attemptCount WHERE id = :id")
+    suspend fun markStatus(id: Long, status: String, attemptCount: Int)
+
+    @Query("DELETE FROM scheduled_replies WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
