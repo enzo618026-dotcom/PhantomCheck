@@ -1,6 +1,8 @@
 package com.phantom.checker.ui
 
 import com.phantom.checker.ui.components.phantomEnter
+import com.phantom.checker.ui.components.phantomSharedBounds
+import com.phantom.checker.ui.components.phantomSharedElement
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -133,6 +135,23 @@ class MessageDetailActivity : ComponentActivity() {
         fun createIntent(ctx: Context, messageId: Long): Intent {
             return Intent(ctx, MessageDetailActivity::class.java).apply {
                 putExtra(EXTRA_MESSAGE_ID, messageId)
+            }
+        }
+
+        /** #662 D2-A 外部／跨 Activity 平滑縮放轉場啟動（通知欄／Widget 仍沿用 createIntent 零破壞） */
+        fun startWithScaleUp(ctx: Context, messageId: Long, sourceView: android.view.View? = null) {
+            val intent = createIntent(ctx, messageId)
+            if (sourceView != null) {
+                val opts = androidx.core.app.ActivityOptionsCompat.makeScaleUpAnimation(
+                    sourceView,
+                    0,
+                    0,
+                    sourceView.width.coerceAtLeast(1),
+                    sourceView.height.coerceAtLeast(1),
+                )
+                ctx.startActivity(intent, opts.toBundle())
+            } else {
+                ctx.startActivity(intent)
             }
         }
     }
@@ -351,6 +370,19 @@ fun MessageDetailScreen(
     ) { padding ->
         val glassState = remember { HazeState() }
 
+        val detailVisScope = com.phantom.checker.ui.components.LocalDetailAnimatedVisibilityScope.current
+        val detailMotionEnabled = com.phantom.checker.ui.components.rememberMotionEnabled()
+        val sharedCardMod = Modifier.phantomSharedBounds(
+            key = com.phantom.checker.ui.components.PhantomSharedKeys.messageCard(messageId),
+            animatedVisibilityScope = detailVisScope,
+            motionEnabled = detailMotionEnabled,
+        )
+        val sharedAvatarMod = Modifier.phantomSharedElement(
+            key = com.phantom.checker.ui.components.PhantomSharedKeys.messageAvatar(messageId),
+            animatedVisibilityScope = detailVisScope,
+            motionEnabled = detailMotionEnabled,
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -360,9 +392,11 @@ fun MessageDetailScreen(
         ) {
             when {
                 isLoading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    com.phantom.checker.ui.components.MessageDetailSkeleton(
+                        modifier = Modifier.fillMaxSize(),
+                        headerCardModifier = sharedCardMod,
+                        avatarModifier = sharedAvatarMod,
+                    )
                 }
                 message == null -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -390,7 +424,10 @@ fun MessageDetailScreen(
                     ) {
                         PhantomGlassCard(
                             glassState = glassState,
-                            modifier = Modifier.phantomEnter(0, key = "md_card_0").fillMaxWidth(),
+                            modifier = Modifier
+                                .then(sharedCardMod)
+                                .phantomEnter(0, key = "md_card_0")
+                                .fillMaxWidth(),
                             cornerRadius = 20.dp,
                             contentPadding = 14.dp
                         ) {
@@ -398,7 +435,8 @@ fun MessageDetailScreen(
                                 AppIconImage(
                                     packageName = msg.packageName,
                                     contentDescription = msg.appLabel,
-                                    size = 44.dp
+                                    size = 44.dp,
+                                    modifier = sharedAvatarMod,
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {

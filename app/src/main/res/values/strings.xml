@@ -3397,4 +3397,66 @@
     <string name="catalog_update_channel_title">Update channel</string>
     <string name="catalog_update_channel_desc">Choose Stable (official releases) or Beta (pre-releases)</string>
     <string name="catalog_update_channel_aliases">update channel beta stable prerelease release</string>
+    <!-- #662 Batch 3: Action Center & Navigation -->
+    <string name="action_center_title">Action Center</string>
+    <string name="action_center_subtitle">Quick access to protection, sync, permissions &amp; rules</string>
+    <string name="action_center_link_connected">Connected: %1$s</string>
+    <string name="action_center_link_connecting">Connecting…</string>
+    <string name="action_center_link_offline">Desktop Link</string>
+    <string name="action_center_scam_badge">Risks %1$d</string>
+    <string name="action_center_perm_alert">Check Permissions</string>
+    <string name="action_center_more">Action Center</string>
+    <string name="action_center_tile_scam">Scam Center</string>
+    <string name="action_center_tile_scam_desc">Inspect blocked &amp; suspicious alerts</string>
+    <string name="action_center_tile_link">Desktop Link</string>
+    <string name="action_center_tile_link_desc">Sync notifications &amp; reply on PC</string>
+    <string name="action_center_tile_perm">Permissions</string>
+    <string name="action_center_tile_perm_desc">Listener, Shizuku &amp; keep-alive</string>
+    <string name="action_center_tile_tags">Tags &amp; Rules</string>
+    <string name="action_center_tile_tags_desc">Manage auto-tags &amp; filter rules</string>
+    <string name="action_center_row_memory">Memory Bank</string>
+    <string name="action_center_row_settings">Settings Center</string>
+    <string name="notes_subtab_notes">Notes &amp; Todos</string>
+    <string name="notes_subtab_memory">Memory</string>
+    <!-- #662 Batch 4: Home Bento, Stacked Deck & Swipe Actions -->
+    <string name="bento_unread_title">Unread</string>
+    <string name="bento_unread_sub">Tap to filter</string>
+    <string name="bento_pickup_title">Pickups &amp; Bills</string>
+    <string name="bento_pickup_sub">Reminders</string>
+    <string name="bento_risk_title">Risks Blocked</string>
+    <string name="bento_risk_safe">All clear</string>
+    <string name="bento_risk_alert">Needs review</string>
+    <string name="bento_link_title">Desktop Heartbeat</string>
+    <string name="bento_link_online">Online</string>
+    <string name="bento_link_offline">Offline</string>
+    <string name="bento_mini_summary">Today %1$d · Unread %2$d · Risks %3$d</string>
+    <string name="stacked_deck_unread_count">%1$d unread</string>
+    <string name="stacked_deck_view_all">View full conversation</string>
+    <string name="swipe_action_mark_read">Mark read</string>
+    <string name="swipe_action_quote_ai">Ask AI</string>
+    <!-- #662 Batch 5: AI Workbench -->
+    <string name="chat_thinking_live">Thinking %1$s</string>
+    <string name="chat_thinking_done">Thought for %1$s</string>
+    <string name="chat_thinking_saved">Reasoning process</string>
+    <string name="chat_quotes_collapsed">Referenced %1$d messages</string>
+    <string name="chat_context_chip">@ Context</string>
+    <string name="chat_context_sheet_title">Attach Context</string>
+    <string name="chat_context_recent_messages">Recent Messages</string>
+    <string name="chat_context_pinned_notes">Pinned Notes</string>
+    <string name="chat_context_empty">No items available</string>
+    <string name="chat_token_estimate">~%1$d tok</string>
+    <string name="chat_voice_input">Voice input</string>
+    <string name="chat_voice_prompt">Speak to PhantomCheck AI</string>
+    <!-- #662 Batch 6: Settings Health Banner -->
+    <string name="health_banner_all_ok">System Healthy · %1$d/4 OK</string>
+    <string name="health_banner_needs_attention">System Health · %1$d/4 OK</string>
+    <string name="health_item_listener">Notification Listener</string>
+    <string name="health_item_shizuku">Shizuku Service</string>
+    <string name="health_item_battery">Background Keep-Alive</string>
+    <string name="health_item_apikey">AI API Key</string>
+    <string name="health_status_ok">OK</string>
+    <string name="health_status_optional">Optional</string>
+    <string name="health_action_fix">Fix</string>
+    <!-- #662 Batch 7: Widget Modernization -->
+    <string name="widget_manual_refresh">Refresh widget</string>
 </resources>

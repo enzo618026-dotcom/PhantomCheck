@@ -3397,4 +3397,66 @@
     <string name="catalog_update_channel_title">更新通道</string>
     <string name="catalog_update_channel_desc">選擇正式版（穩定發佈）或測試版（搶先預發佈）</string>
     <string name="catalog_update_channel_aliases">更新 通道 正式版 測試版 beta stable prerelease</string>
+    <!-- #662 Batch 3: Action Center & Navigation -->
+    <string name="action_center_title">行動中心</string>
+    <string name="action_center_subtitle">快速直達詐騙防護、跨端連線、權限體檢與標籤規則</string>
+    <string name="action_center_link_connected">已連線：%1$s</string>
+    <string name="action_center_link_connecting">連線中…</string>
+    <string name="action_center_link_offline">跨端連線</string>
+    <string name="action_center_scam_badge">風險 %1$d</string>
+    <string name="action_center_perm_alert">權限體檢</string>
+    <string name="action_center_more">行動中心</string>
+    <string name="action_center_tile_scam">詐騙中心</string>
+    <string name="action_center_tile_scam_desc">檢視已攔截與可疑訊息</string>
+    <string name="action_center_tile_link">跨端連線</string>
+    <string name="action_center_tile_link_desc">同步通知並在電腦端回覆</string>
+    <string name="action_center_tile_perm">權限體檢</string>
+    <string name="action_center_tile_perm_desc">通知監聽、Shizuku 與保活狀態</string>
+    <string name="action_center_tile_tags">標籤與規則</string>
+    <string name="action_center_tile_tags_desc">管理自動標籤與篩選規則</string>
+    <string name="action_center_row_memory">記憶庫</string>
+    <string name="action_center_row_settings">設定中心</string>
+    <string name="notes_subtab_notes">筆記待辦</string>
+    <string name="notes_subtab_memory">記憶庫</string>
+    <!-- #662 Batch 4: Home Bento, Stacked Deck & Swipe Actions -->
+    <string name="bento_unread_title">今日未讀</string>
+    <string name="bento_unread_sub">點擊篩選未讀</string>
+    <string name="bento_pickup_title">待取貨／帳單</string>
+    <string name="bento_pickup_sub">待辦與提醒</string>
+    <string name="bento_risk_title">攔截風險</string>
+    <string name="bento_risk_safe">防護安全</string>
+    <string name="bento_risk_alert">點擊檢視</string>
+    <string name="bento_link_title">桌面連線</string>
+    <string name="bento_link_online">已連線</string>
+    <string name="bento_link_offline">未連線</string>
+    <string name="bento_mini_summary">今日 %1$d · 未讀 %2$d · 風險 %3$d</string>
+    <string name="stacked_deck_unread_count">%1$d 則未讀</string>
+    <string name="stacked_deck_view_all">查看完整對話</string>
+    <string name="swipe_action_mark_read">標記已讀</string>
+    <string name="swipe_action_quote_ai">引用至 AI</string>
+    <!-- #662 Batch 5: AI Workbench -->
+    <string name="chat_thinking_live">思考中 %1$s</string>
+    <string name="chat_thinking_done">已思考 %1$s</string>
+    <string name="chat_thinking_saved">思維過程</string>
+    <string name="chat_quotes_collapsed">引用了 %1$d 則訊息</string>
+    <string name="chat_context_chip">@ 上下文</string>
+    <string name="chat_context_sheet_title">附加對話上下文</string>
+    <string name="chat_context_recent_messages">近期訊息</string>
+    <string name="chat_context_pinned_notes">置頂筆記</string>
+    <string name="chat_context_empty">目前無可附加項目</string>
+    <string name="chat_token_estimate">~%1$d tok</string>
+    <string name="chat_voice_input">語音輸入</string>
+    <string name="chat_voice_prompt">請說出想問 PhantomCheck AI 的內容</string>
+    <!-- #662 Batch 6: Settings Health Banner -->
+    <string name="health_banner_all_ok">系統運作健康・%1$d/4 正常</string>
+    <string name="health_banner_needs_attention">系統健康度・%1$d/4 正常</string>
+    <string name="health_item_listener">通知監聽權限</string>
+    <string name="health_item_shizuku">Shizuku 服務</string>
+    <string name="health_item_battery">背景保活白名單</string>
+    <string name="health_item_apikey">AI API 金鑰</string>
+    <string name="health_status_ok">正常</string>
+    <string name="health_status_optional">未啟用</string>
+    <string name="health_action_fix">修復</string>
+    <!-- #662 Batch 7: Widget Modernization -->
+    <string name="widget_manual_refresh">刷新小工具</string>
 </resources>

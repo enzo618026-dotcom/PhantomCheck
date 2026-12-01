@@ -4,6 +4,9 @@ package com.phantom.checker.ui.home
 import android.content.Intent
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
@@ -196,15 +200,16 @@ internal fun SearchResultsSection(
 ) {
     when {
         isLoading && results.isEmpty() -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            com.phantom.checker.ui.components.MessageListSkeleton(
+                modifier = Modifier.fillMaxSize()
+            )
         }
         results.isEmpty() -> {
             EmptyStateView(
                 icon = Icons.Default.Search,
                 title = stringResource(R.string.messages_s_82c6f3),
-                description = stringResource(R.string.messages_s_26c779, query)
+                description = stringResource(R.string.messages_s_26c779, query),
+                illustration = EmptyIllustrationType.SEARCH_EMPTY,
             )
         }
         else -> {
@@ -433,100 +438,63 @@ internal fun MessagesHomeTab(
             }
         }
 
-        // §4.1 / #416 統計條：單行三段式（1dp×28dp 垂直分隔線）＋同行尾端「全部標已讀」，unread 99→0 高度零跳動
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                    onReportBounds(OnboardingTargets.STATS_CARD, coords.boundsInRoot())
-                },
-            shape = RoundedCornerShape(AuroraTokens.CornerCard),
-            color = MaterialTheme.colorScheme.surfaceContainer
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        // #662 首頁 Bento 摘要區（LIST 模式 2×2 玻璃卡；CENTER 模式單行 44dp 迷你條保留 CenterFocusCardStack 幾何零改動）
+        val pickupTodoCount = remember(todoedMsgIds, appGroups) {
+            todoedMsgIds.size
+        }
+        val statsBoundsMod = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                onReportBounds(OnboardingTargets.STATS_CARD, coords.boundsInRoot())
+            }
+        if (layoutMode == PhantomPrefs.HomeCardLayoutMode.CENTER) {
+            BentoMiniSummaryStrip(
+                todayCount = todayCount,
+                unreadCount = unreadCount,
+                todayScamCount = todayScamCount,
+                onClick = { onSelectFilter(if (unreadCount > 0) MessageFilter.Unread else MessageFilter.All) },
+                modifier = statsBoundsMod,
+            )
+        } else {
+            Column(
+                modifier = statsBoundsMod,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    PhantomAnimatedCount(
-                        count = todayCount,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.common_today),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(28.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    PhantomAnimatedCount(
-                        count = unreadCount,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (unreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.common_unread),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(28.dp)
-                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    PhantomAnimatedCount(
-                        count = todayScamCount,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (todayScamCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.common_scam),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (unreadCount > 0) {
-                    TextButton(
-                        onClick = onMarkAllRead,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_mark_all_read),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                BentoSummaryGrid(
+                    unreadCount = unreadCount,
+                    pickupAndBillCount = pickupTodoCount,
+                    todayScamCount = todayScamCount,
+                    onClickUnread = { onSelectFilter(MessageFilter.Unread) },
+                    onClickPickups = {
+                        ctx.startActivity(
+                            Intent(ctx, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                putExtra(
+                                    com.phantom.checker.service.DailySummaryPolicy.EXTRA_OPEN_TAB,
+                                    com.phantom.checker.widget.ReminderWidgetProvider.TAB_NOTES,
+                                )
+                            }
                         )
+                    },
+                    onClickRisks = { ctx.startActivity(Intent(ctx, ScamCenterActivity::class.java)) },
+                    onClickDesktopLink = { ctx.startActivity(Intent(ctx, LinkHubActivity::class.java)) },
+                )
+                if (unreadCount > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = onMarkAllRead,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.common_mark_all_read),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -903,6 +871,16 @@ internal fun MessagesHomeTab(
         } else {
             8.dp
         }
+        val deckGroups = remember(filteredMessages, isMultiSelectMode) {
+            if (isMultiSelectMode) {
+                filteredMessages.map { MessageDeckGroup("single_${it.id}", it, listOf(it)) }
+            } else {
+                groupMessagesForStackedDeck(filteredMessages)
+            }
+        }
+        var revealedMsgId by remember { mutableStateOf<Long?>(null) }
+        val swipeScope = rememberCoroutineScope()
+        val semanticColors = MaterialTheme.colorScheme.phantomSemantic
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -916,14 +894,9 @@ internal fun MessagesHomeTab(
                 when {
                     isLoading && appGroups.isEmpty() -> {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                        com.phantom.checker.ui.components.MessageListSkeleton(
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
                 appGroups.isEmpty() -> {
@@ -942,7 +915,8 @@ internal fun MessagesHomeTab(
                                     stringResource(R.string.messages_s_777115)
                                 },
                                 actionLabel = if (!isListenerEnabled) stringResource(R.string.messages_s_d04019) else null,
-                                onAction = if (!isListenerEnabled) onOpenNotificationAccess else null
+                                onAction = if (!isListenerEnabled) onOpenNotificationAccess else null,
+                                illustration = EmptyIllustrationType.MESSAGES_EMPTY,
                             )
                         }
                     }
@@ -1292,14 +1266,9 @@ internal fun MessagesHomeTab(
             when {
                 isLoading && filteredMessages.isEmpty() -> {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                        com.phantom.checker.ui.components.MessageListSkeleton(
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
                 filteredMessages.isEmpty() -> {
@@ -1314,7 +1283,8 @@ internal fun MessagesHomeTab(
                                 title = stringResource(R.string.messages_s_dc276c),
                                 description = stringResource(R.string.messages_s_89b5c3),
                                 actionLabel = stringResource(R.string.messages_s_cdee4b),
-                                onAction = { onSelectFilter(MessageFilter.All) }
+                                onAction = { onSelectFilter(MessageFilter.All) },
+                                illustration = EmptyIllustrationType.MESSAGES_EMPTY,
                             )
                         }
                     }
@@ -1345,43 +1315,164 @@ internal fun MessagesHomeTab(
                             }
                         }
                     }
-                    itemsIndexed(filteredMessages, key = { _, it -> it.id }, contentType = { _, _ -> "message_card" }) { msgIndex, m ->
-                        val checked = m.id in selectedIds
-                        val msgTags = messageTagsMap[m.id].orEmpty()
-                        Row(
-                            modifier = Modifier.animateItem().phantomEnter(msgIndex, key = m.id).fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isMultiSelectMode) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { onToggleSelect(m.id) }
+                    itemsIndexed(deckGroups, key = { _, g -> g.key }, contentType = { _, g -> if (g.isStacked) "stacked_deck" else "message_card" }) { msgIndex, group ->
+                        if (group.isStacked && !isMultiSelectMode) {
+                            Box(
+                                modifier = Modifier
+                                    .animateItem()
+                                    .phantomEnter(msgIndex, key = group.key)
+                                    .fillMaxWidth()
+                            ) {
+                                StackedDeckCard(
+                                    group = group,
+                                    onOpenMessage = onOpenMessageDetail,
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                MessageCard(
-                                    message = m,
-                                    glassState = glassState,
-                                    highlightAsScam = m.riskLabel == "scam",
-                                    hasNote = m.id in notedMsgIds,
-                                    hasTodo = m.id in todoedMsgIds,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (isMultiSelectMode) onToggleSelect(m.id) else onOpenMessageDetail(m)
-                                            },
-                                            onLongClick = {
-                                                if (!isMultiSelectMode) onLongPressMessage(m)
-                                            }
+                        } else {
+                            val m = group.primary
+                            val checked = m.id in selectedIds
+                            val msgTags = messageTagsMap[m.id].orEmpty()
+                            val activeOverlayMessageId = com.phantom.checker.ui.components.LocalActiveOverlayMessageId.current
+                            val sharedMotionOn = com.phantom.checker.ui.components.rememberMotionEnabled()
+                            val density = androidx.compose.ui.platform.LocalDensity.current
+                            var lastCardHeightPx by remember(m.id) { mutableIntStateOf(0) }
+                            val rowContent: @Composable () -> Unit = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isMultiSelectMode) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { onToggleSelect(m.id) }
                                         )
-                                )
-                                if (msgTags.isNotEmpty()) {
-                                    MessageTagChipRow(
-                                        tags = msgTags,
-                                        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-                                    )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        if (isMultiSelectMode) {
+                                            MessageCard(
+                                                message = m,
+                                                glassState = glassState,
+                                                highlightAsScam = m.riskLabel == "scam",
+                                                hasNote = m.id in notedMsgIds,
+                                                hasTodo = m.id in todoedMsgIds,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .combinedClickable(
+                                                        onClick = { onToggleSelect(m.id) },
+                                                        onLongClick = {}
+                                                    )
+                                            )
+                                        } else {
+                                            androidx.compose.animation.AnimatedContent(
+                                                targetState = activeOverlayMessageId == m.id,
+                                                transitionSpec = {
+                                                    if (sharedMotionOn) {
+                                                        androidx.compose.animation.fadeIn(
+                                                            androidx.compose.animation.core.tween(180)
+                                                        ) togetherWith androidx.compose.animation.fadeOut(
+                                                            androidx.compose.animation.core.tween(140)
+                                                        )
+                                                    } else {
+                                                        androidx.compose.animation.EnterTransition.None togetherWith
+                                                            androidx.compose.animation.ExitTransition.None
+                                                    }
+                                                },
+                                                label = "msg_card_shared_${m.id}",
+                                            ) { isInOverlay ->
+                                                if (!isInOverlay) {
+                                                    MessageCard(
+                                                        message = m,
+                                                        glassState = glassState,
+                                                        highlightAsScam = m.riskLabel == "scam",
+                                                        hasNote = m.id in notedMsgIds,
+                                                        hasTodo = m.id in todoedMsgIds,
+                                                        sharedAnimatedVisibilityScope = this@AnimatedContent,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .onSizeChanged {
+                                                                if (it.height > 0) lastCardHeightPx = it.height
+                                                            }
+                                                            .combinedClickable(
+                                                                onClick = { onOpenMessageDetail(m) },
+                                                                onLongClick = { onLongPressMessage(m) }
+                                                            )
+                                                    )
+                                                } else {
+                                                    val placeholderH = with(density) { lastCardHeightPx.toDp() }
+                                                    Spacer(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(placeholderH.coerceAtLeast(72.dp))
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (msgTags.isNotEmpty()) {
+                                            MessageTagChipRow(
+                                                tags = msgTags,
+                                                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                            if (isMultiSelectMode) {
+                                Box(modifier = Modifier.animateItem().phantomEnter(msgIndex, key = m.id).fillMaxWidth()) {
+                                    rowContent()
+                                }
+                            } else {
+                                com.phantom.checker.ui.components.SwipeToRevealRow(
+                                    revealed = revealedMsgId == m.id,
+                                    onReveal = { revealedMsgId = m.id },
+                                    onCollapse = { if (revealedMsgId == m.id) revealedMsgId = null },
+                                    revealDistance = 112.dp,
+                                    modifier = Modifier.animateItem().phantomEnter(msgIndex, key = m.id).fillMaxWidth(),
+                                    actions = {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = semanticColors.safeArchivedContainer,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    revealedMsgId = null
+                                                    swipeScope.launch(Dispatchers.IO) {
+                                                        AppDatabaseHolder.db(ctx.applicationContext).messageDao().markReadByIds(listOf(m.id))
+                                                    }
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = androidx.compose.material.icons.Icons.Default.Check,
+                                                    contentDescription = stringResource(R.string.swipe_action_mark_read),
+                                                    tint = semanticColors.safeArchived,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = semanticColors.pendingReplyContainer,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    revealedMsgId = null
+                                                    ctx.startActivity(MainActivity.createQuoteToAiIntent(ctx, listOf(m.id)))
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = AutoAwesomeIcon,
+                                                    contentDescription = stringResource(R.string.swipe_action_quote_ai),
+                                                    tint = semanticColors.pendingReply,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    content = rowContent,
+                                )
                             }
                         }
                     }

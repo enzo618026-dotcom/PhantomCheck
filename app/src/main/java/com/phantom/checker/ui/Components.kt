@@ -1,10 +1,20 @@
 package com.phantom.checker.ui
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
+import com.phantom.checker.ui.components.PhantomSharedKeys
+import com.phantom.checker.ui.components.phantomSharedBounds
+import com.phantom.checker.ui.components.phantomSharedElement
+import com.phantom.checker.ui.components.rememberMotionEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -696,24 +706,8 @@ fun PhantomBackgroundBox(
 
     val highContrast = LocalHighContrast.current
     val isDark = fallbackBg.luminance() < 0.5f
+    val onSurface = MaterialTheme.colorScheme.onSurface
     val scrimPref = ThemePreferences.getBackgroundScrimPercent(ctx)
-    val scrimColor = if (isDark) Color.Black else fallbackBg
-    val scrimAlpha = if (scrimPref < 0) {
-        when {
-            highContrast && isDark -> 0.84f
-            highContrast && !isDark -> 0.94f
-            isDark -> 0.60f
-            else -> 0.84f
-        }
-    } else {
-        val raw = (scrimPref / 100f).coerceIn(0f, 1f)
-        when {
-            highContrast && isDark -> raw.coerceAtLeast(0.78f)
-            highContrast && !isDark -> raw.coerceAtLeast(0.88f)
-            !isDark -> raw.coerceAtLeast(0.72f)
-            else -> raw
-        }
-    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -722,11 +716,45 @@ fun PhantomBackgroundBox(
     ) {
         val targetW = constraints.maxWidth
         val targetH = constraints.maxHeight
+        val cacheKey = "${bgFile.absolutePath}:${bgFile.lastModified()}:$bgVersion"
         var bitmap by remember(bgFile.absolutePath, bgFile.lastModified(), targetW, targetH, bgVersion) {
             mutableStateOf<ImageBitmap?>(null)
         }
-        LaunchedEffect(bgFile.absolutePath, bgFile.lastModified(), targetW, targetH, bgVersion) {
-            bitmap = BackgroundImageHelper.loadBackgroundBitmap(ctx, bgFile, targetW, targetH)
+        var scrimInfo by remember(cacheKey, isDark, highContrast) {
+            mutableStateOf<com.phantom.checker.ui.theme.WallpaperScrimInfo?>(null)
+        }
+        LaunchedEffect(bgFile.absolutePath, bgFile.lastModified(), targetW, targetH, bgVersion, isDark, highContrast) {
+            val loaded = BackgroundImageHelper.loadBackgroundBitmap(ctx, bgFile, targetW, targetH)
+            bitmap = loaded
+            if (loaded != null) {
+                scrimInfo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.phantom.checker.ui.theme.WallpaperPaletteExtractor.extract(
+                        imageBitmap = loaded,
+                        isDark = isDark,
+                        highContrast = highContrast,
+                        onSurface = onSurface,
+                        cacheKey = cacheKey,
+                    )
+                }
+            }
+        }
+        val scrimColor = scrimInfo?.scrimTint ?: if (isDark) Color(0xFF0E0A18) else fallbackBg
+        val autoAlpha = scrimInfo?.recommendedAlpha ?: when {
+            highContrast && isDark -> 0.84f
+            highContrast && !isDark -> 0.92f
+            isDark -> 0.58f
+            else -> 0.82f
+        }
+        val scrimAlpha = if (scrimPref < 0) {
+            autoAlpha
+        } else {
+            val raw = (scrimPref / 100f).coerceIn(0f, 1f)
+            when {
+                highContrast && isDark -> raw.coerceAtLeast(0.84f)
+                highContrast && !isDark -> raw.coerceAtLeast(0.92f)
+                !isDark -> raw.coerceAtLeast(0.74f)
+                else -> raw.coerceAtLeast(0.48f)
+            }
         }
         bitmap?.let { bmp ->
             Image(
@@ -791,6 +819,90 @@ fun rememberPhantomHaptic(): (HapticFeedbackType) -> Unit {
     }
 }
 
+/**
+ * #662 差異化觸覺回饋分級（嚴格遵守 PhantomPrefs.isHapticFeedbackEnabled）：
+ * - [TAB_SWITCH]：輕微單點（切底部 Tab / 子分頁）
+ * - [CONFIRM_TOGGLE]：清脆確認（FluidSwitch 切換 / 完成待辦）
+ * - [SWIPE_THRESHOLD]：明顯卡榫（SwipeToRevealRow 越過歸檔閾值）
+ * - [RISK_ALERT]：雙脈衝警示（高風險詐騙 / 刪除確認）
+ */
+enum class PhantomHapticPattern {
+    TAB_SWITCH,
+    CONFIRM_TOGGLE,
+    SWIPE_THRESHOLD,
+    RISK_ALERT,
+}
+
+fun performPhantomHapticPattern(ctx: android.content.Context, pattern: PhantomHapticPattern) {
+    if (!PhantomPrefs.isHapticFeedbackEnabled(ctx)) return
+    try {
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            ctx.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
+        if (vibrator?.hasVibrator() != true) return
+        val effect = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            when (pattern) {
+                PhantomHapticPattern.TAB_SWITCH -> {
+                    if (vibrator.areAllEffectsSupported(android.os.VibrationEffect.EFFECT_TICK) ==
+                        android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK)
+                    } else {
+                        android.os.VibrationEffect.createOneShot(8L, 60)
+                    }
+                }
+                PhantomHapticPattern.CONFIRM_TOGGLE -> {
+                    if (vibrator.areAllEffectsSupported(android.os.VibrationEffect.EFFECT_CLICK) ==
+                        android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK)
+                    } else {
+                        android.os.VibrationEffect.createOneShot(14L, 110)
+                    }
+                }
+                PhantomHapticPattern.SWIPE_THRESHOLD -> {
+                    if (vibrator.areAllEffectsSupported(android.os.VibrationEffect.EFFECT_HEAVY_CLICK) ==
+                        android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_HEAVY_CLICK)
+                    } else {
+                        android.os.VibrationEffect.createOneShot(22L, 160)
+                    }
+                }
+                PhantomHapticPattern.RISK_ALERT -> {
+                    if (vibrator.areAllEffectsSupported(android.os.VibrationEffect.EFFECT_DOUBLE_CLICK) ==
+                        android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+                    ) {
+                        android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_DOUBLE_CLICK)
+                    } else {
+                        android.os.VibrationEffect.createWaveform(longArrayOf(0L, 28L, 45L, 36L), -1)
+                    }
+                }
+            }
+        } else {
+            when (pattern) {
+                PhantomHapticPattern.TAB_SWITCH -> android.os.VibrationEffect.createOneShot(8L, 60)
+                PhantomHapticPattern.CONFIRM_TOGGLE -> android.os.VibrationEffect.createOneShot(14L, 110)
+                PhantomHapticPattern.SWIPE_THRESHOLD -> android.os.VibrationEffect.createOneShot(22L, 160)
+                PhantomHapticPattern.RISK_ALERT -> android.os.VibrationEffect.createWaveform(longArrayOf(0L, 28L, 45L, 36L), -1)
+            }
+        }
+        vibrator.vibrate(effect)
+    } catch (_: Exception) {
+    }
+}
+
+@Composable
+fun rememberPhantomHapticPattern(): (PhantomHapticPattern) -> Unit {
+    val ctx = LocalContext.current
+    return remember(ctx) {
+        { pattern -> performPhantomHapticPattern(ctx, pattern) }
+    }
+}
+
 fun parseTagColor(hex: String): Color {
     return try {
         Color(android.graphics.Color.parseColor(hex))
@@ -830,6 +942,16 @@ private fun highlightMatches(text: String, query: String): AnnotatedString {
     }
 }
 
+/** #662 空狀態純向量幾何插畫類型（零新增點陣圖資源） */
+enum class EmptyIllustrationType {
+    NONE,
+    MESSAGES_EMPTY,
+    CHAT_EMPTY,
+    SEARCH_EMPTY,
+    SCAM_CLEAR,
+    NOTES_EMPTY,
+}
+
 @Composable
 fun EmptyStateView(
     icon: ImageVector,
@@ -837,8 +959,16 @@ fun EmptyStateView(
     description: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    illustration: EmptyIllustrationType = EmptyIllustrationType.NONE,
 ) {
+    val semantic = MaterialTheme.colorScheme.phantomSemantic
+    val primaryColor = when (illustration) {
+        EmptyIllustrationType.SCAM_CLEAR -> semantic.safeArchived
+        EmptyIllustrationType.CHAT_EMPTY -> semantic.aiReasoning
+        EmptyIllustrationType.SEARCH_EMPTY -> semantic.pendingReply
+        else -> MaterialTheme.colorScheme.primary
+    }
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -847,14 +977,81 @@ fun EmptyStateView(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(horizontal = 24.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .phantomPopIn(initialScale = 0.6f)
-                    .size(48.dp)
-            )
+            if (illustration != EmptyIllustrationType.NONE) {
+                Box(
+                    modifier = Modifier
+                        .phantomPopIn(initialScale = 0.78f)
+                        .size(72.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        // Soft radial brand glow
+                        drawCircle(
+                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                colors = listOf(
+                                    primaryColor.copy(alpha = 0.22f),
+                                    primaryColor.copy(alpha = 0.04f),
+                                    Color.Transparent,
+                                ),
+                                center = androidx.compose.ui.geometry.Offset(cx, cy),
+                                radius = size.minDimension * 0.52f,
+                            ),
+                            radius = size.minDimension * 0.52f,
+                            center = androidx.compose.ui.geometry.Offset(cx, cy),
+                        )
+                        // Back card outline
+                        val backW = size.width * 0.62f
+                        val backH = size.height * 0.44f
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.16f),
+                            topLeft = androidx.compose.ui.geometry.Offset(
+                                cx - backW / 2f + 4.dp.toPx(),
+                                cy - backH / 2f - 4.dp.toPx(),
+                            ),
+                            size = androidx.compose.ui.geometry.Size(backW, backH),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()),
+                        )
+                        // Front card outline
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.12f),
+                            topLeft = androidx.compose.ui.geometry.Offset(
+                                cx - backW / 2f - 2.dp.toPx(),
+                                cy - backH / 2f + 2.dp.toPx(),
+                            ),
+                            size = androidx.compose.ui.geometry.Size(backW, backH),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.42f),
+                            topLeft = androidx.compose.ui.geometry.Offset(
+                                cx - backW / 2f - 2.dp.toPx(),
+                                cy - backH / 2f + 2.dp.toPx(),
+                            ),
+                            size = androidx.compose.ui.geometry.Size(backW, backH),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx()),
+                        )
+                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = primaryColor,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .phantomPopIn(initialScale = 0.6f)
+                        .size(48.dp)
+                )
+            }
             Spacer(Modifier.height(12.dp))
             Text(
                 text = title,
@@ -871,7 +1068,7 @@ fun EmptyStateView(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(16.dp))
-                OutlinedButton(
+                androidx.compose.material3.FilledTonalButton(
                     onClick = onAction,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -1102,16 +1299,27 @@ fun MessageCard(
     highlightQuery: String = "",
     hasNote: Boolean = false,
     hasTodo: Boolean = false,
+    sharedAnimatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier
 ) {
     val resCtx = LocalContext.current
     val ctx = LocalContext.current
+    val motionEnabled = rememberMotionEnabled()
     val isCompact = PhantomPrefs.getCardDensity(ctx) == com.phantom.checker.util.CardDensity.COMPACT
     val cardPad = if (isCompact) 8.dp else 12.dp
     val vertPad = if (isCompact) 2.dp else 4.dp
     val is24h = PhantomPrefs.is24HourFormat(ctx)
     val timeText = remember(message.timestamp, is24h) {
         PhantomPrefs.formatMessageTime(ctx, message.timestamp, includeDate = true)
+    }
+
+    val semantic = MaterialTheme.colorScheme.phantomSemantic
+    val renderedContent = remember(message.id, message.content, highlightQuery, semantic) {
+        if (highlightQuery.isNotBlank()) {
+            highlightMatches(message.content, highlightQuery)
+        } else {
+            com.phantom.checker.ui.home.highlightMessageEntities(message.content, semantic)
+        }
     }
 
     val cardInner: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
@@ -1124,13 +1332,35 @@ fun MessageCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
+                if (!message.isRead) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(semantic.pendingReply)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                AppIconImage(
+                    packageName = message.packageName,
+                    contentDescription = message.appLabel,
+                    size = 20.dp,
+                    modifier = Modifier.phantomSharedElement(
+                        key = PhantomSharedKeys.messageAvatar(message.id),
+                        animatedVisibilityScope = sharedAnimatedVisibilityScope,
+                        motionEnabled = motionEnabled,
+                    )
+                )
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = "[${message.appLabel}] ",
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = highlightMatches(message.sender, highlightQuery),
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (!message.isRead) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1164,14 +1394,14 @@ fun MessageCard(
                 if (message.riskLabel == "scam") {
                     Text(
                         text = stringResource(R.string.common_s_0fa4d6, message.riskScore),
-                        color = MaterialTheme.colorScheme.error,
+                        color = semantic.riskAlert,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelSmall
                     )
                 } else if (message.riskLabel == "suspicious") {
                     Text(
                         text = stringResource(R.string.common_s_a40ac4, message.riskScore),
-                        color = Color(0xFFE6A100),
+                        color = MaterialTheme.colorScheme.warning,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
@@ -1195,14 +1425,14 @@ fun MessageCard(
         }
         Spacer(Modifier.height(if (isCompact) 2.dp else 4.dp))
         Text(
-            text = highlightMatches(message.content, highlightQuery),
-            style = MaterialTheme.typography.bodySmall,
+            text = renderedContent,
+            style = MaterialTheme.typography.bodyMedium,
             color = if (highlightAsScam) {
                 MaterialTheme.colorScheme.onErrorContainer
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
-            maxLines = if (isCompact) 2 else 4,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (matchedKeywords.isNotEmpty()) {
@@ -1263,9 +1493,16 @@ fun MessageCard(
         }
     }
 
+    val sharedCardMod = Modifier.phantomSharedBounds(
+        key = PhantomSharedKeys.messageCard(message.id),
+        animatedVisibilityScope = sharedAnimatedVisibilityScope,
+        motionEnabled = motionEnabled,
+    )
+
     if (highlightAsScam) {
         Box(
             modifier = modifier
+                .then(sharedCardMod)
                 .fillMaxWidth()
                 .padding(vertical = vertPad)
                 .animateContentSize(spring())
@@ -1287,6 +1524,7 @@ fun MessageCard(
         PhantomGlassCard(
             glassState = glassState,
             modifier = modifier
+                .then(sharedCardMod)
                 .fillMaxWidth()
                 .padding(vertical = vertPad),
             cornerRadius = 20.dp,
@@ -1703,12 +1941,23 @@ fun PhantomFullScreenSearchOverlay(
     aiQuotaHint: String = stringResource(R.string.common_s_da5adc),
     isAiSearching: Boolean = false,
     filterRow: (@Composable () -> Unit)? = null,
+    searchCapsuleSharedKey: String? = null,
     resultsContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
+    val motionEnabled = rememberMotionEnabled()
+    val useSharedCapsule = searchCapsuleSharedKey != null && LocalSharedTransitionScope.current != null
     androidx.compose.animation.AnimatedVisibility(
         visible = visible,
-        enter = com.phantom.checker.ui.components.PhantomMotion.SearchOverlayEnter,
-        exit = com.phantom.checker.ui.components.PhantomMotion.SearchOverlayExit
+        enter = when {
+            !motionEnabled -> EnterTransition.None
+            useSharedCapsule -> fadeIn(tween(180))
+            else -> com.phantom.checker.ui.components.PhantomMotion.SearchOverlayEnter
+        },
+        exit = when {
+            !motionEnabled -> ExitTransition.None
+            useSharedCapsule -> fadeOut(tween(140))
+            else -> com.phantom.checker.ui.components.PhantomMotion.SearchOverlayExit
+        },
     ) {
         val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
         LaunchedEffect(visible) {
@@ -1746,11 +1995,21 @@ fun PhantomFullScreenSearchOverlay(
                             contentDescription = stringResource(R.string.common_s_27c39c)
                         )
                     }
+                    val capsuleSharedMod = if (searchCapsuleSharedKey != null) {
+                        Modifier.phantomSharedBounds(
+                            key = searchCapsuleSharedKey,
+                            animatedVisibilityScope = this@AnimatedVisibility,
+                            motionEnabled = motionEnabled,
+                        )
+                    } else {
+                        Modifier
+                    }
                     OutlinedTextField(
                         value = query,
                         onValueChange = onQueryChange,
                         modifier = Modifier
                             .weight(1f)
+                            .then(capsuleSharedMod)
                             .focusRequester(focusRequester),
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),

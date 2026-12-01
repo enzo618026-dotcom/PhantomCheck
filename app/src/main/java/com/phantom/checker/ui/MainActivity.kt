@@ -5,7 +5,12 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import com.phantom.checker.ui.components.LocalActiveOverlayMessageId
+import com.phantom.checker.ui.components.LocalDetailAnimatedVisibilityScope
 import com.phantom.checker.ui.components.PhantomMotion
+import com.phantom.checker.ui.components.PhantomSharedKeys
+import com.phantom.checker.ui.components.phantomSharedBounds
+import com.phantom.checker.ui.components.rememberMotionEnabled
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -303,6 +308,9 @@ class MainActivity : ComponentActivity() {
 
     private val requestedTabState = mutableStateOf<MainTab?>(null)
     private val requestedInsightSubTabState = mutableStateOf<InsightSubTab?>(null)
+    private val requestedNotesSubTabState = mutableStateOf<NotesSubTab?>(null)
+    private val requestedQuickNewNoteState = mutableStateOf(false)
+    private val requestedOpenLinkState = mutableStateOf(false)
     private val requestedEditTodoIdState = mutableStateOf<Long?>(null)
     private val requestedBriefingMsgIdState = mutableStateOf<Long?>(null)
     private val requestedQuoteIdsState = mutableStateOf<List<Long>?>(null)
@@ -322,20 +330,33 @@ class MainActivity : ComponentActivity() {
         parseIntentTab(intent)
         setContent {
             PhantomCheckTheme {
-                PhantomCheckApp(
-                    requestedTab = requestedTabState.value,
-                    requestedInsightSubTab = requestedInsightSubTabState.value,
-                    onConsumedRequestedTab = {
-                        requestedTabState.value = null
-                        requestedInsightSubTabState.value = null
-                    },
-                    requestedEditTodoId = requestedEditTodoIdState.value,
-                    onConsumedEditTodoId = { requestedEditTodoIdState.value = null },
-                    requestedBriefingMsgId = requestedBriefingMsgIdState.value,
-                    onConsumedBriefingMsgId = { requestedBriefingMsgIdState.value = null },
-                    requestedQuoteIds = requestedQuoteIdsState.value,
-                    onConsumedQuoteIds = { requestedQuoteIdsState.value = null }
-                )
+                @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+                androidx.compose.animation.SharedTransitionLayout {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalSharedTransitionScope provides this
+                    ) {
+                        PhantomCheckApp(
+                            requestedTab = requestedTabState.value,
+                            requestedInsightSubTab = requestedInsightSubTabState.value,
+                            requestedNotesSubTab = requestedNotesSubTabState.value,
+                            requestedQuickNewNote = requestedQuickNewNoteState.value,
+                            requestedOpenLink = requestedOpenLinkState.value,
+                            onConsumedRequestedTab = {
+                                requestedTabState.value = null
+                                requestedInsightSubTabState.value = null
+                                requestedNotesSubTabState.value = null
+                            },
+                            onConsumedQuickNewNote = { requestedQuickNewNoteState.value = false },
+                            onConsumedOpenLink = { requestedOpenLinkState.value = false },
+                            requestedEditTodoId = requestedEditTodoIdState.value,
+                            onConsumedEditTodoId = { requestedEditTodoIdState.value = null },
+                            requestedBriefingMsgId = requestedBriefingMsgIdState.value,
+                            onConsumedBriefingMsgId = { requestedBriefingMsgIdState.value = null },
+                            requestedQuoteIds = requestedQuoteIdsState.value,
+                            onConsumedQuoteIds = { requestedQuoteIdsState.value = null }
+                        )
+                    }
+                }
             }
         }
     }
@@ -347,9 +368,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun parseIntentTab(intent: Intent?) {
-        mapLegacyTabExtra(intent?.getStringExtra(DailySummaryPolicy.EXTRA_OPEN_TAB))?.let { (tab, subTab) ->
-            requestedTabState.value = tab
-            if (subTab != null) requestedInsightSubTabState.value = subTab
+        val rawTab = intent?.getStringExtra(DailySummaryPolicy.EXTRA_OPEN_TAB)
+        if (rawTab == "link") {
+            requestedTabState.value = MainTab.MESSAGES
+            requestedOpenLinkState.value = true
+        } else {
+            mapLegacyTabExtra(rawTab)?.let { mapped ->
+                requestedTabState.value = mapped.tab
+                if (mapped.insightSubTab != null) requestedInsightSubTabState.value = mapped.insightSubTab
+                if (mapped.notesSubTab != null) requestedNotesSubTabState.value = mapped.notesSubTab
+            }
+        }
+        if (intent?.getBooleanExtra(com.phantom.checker.widget.QuickNoteWidgetProvider.EXTRA_QUICK_NEW_NOTE, false) == true) {
+            requestedTabState.value = MainTab.NOTES
+            requestedNotesSubTabState.value = NotesSubTab.NOTES
+            requestedQuickNewNoteState.value = true
         }
         val briefingMsgId = intent?.getLongExtra(com.phantom.checker.service.BriefingScheduler.EXTRA_BRIEFING_MSG_ID, -1L) ?: -1L
         if (briefingMsgId > 0L) {
@@ -360,6 +393,7 @@ class MainActivity : ComponentActivity() {
         val todoId = intent?.getLongExtra(com.phantom.checker.widget.ReminderWidgetProvider.EXTRA_EDIT_TODO_ID, -1L) ?: -1L
         if (todoId > 0L) {
             requestedTabState.value = MainTab.NOTES
+            requestedNotesSubTabState.value = NotesSubTab.NOTES
             requestedEditTodoIdState.value = todoId
         }
         val quoteIds = intent?.getLongArrayExtra(EXTRA_QUOTE_MESSAGE_IDS)?.toList().orEmpty().filter { it > 0L }
@@ -369,18 +403,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class LegacyTabRoute(
+    val tab: MainTab,
+    val insightSubTab: InsightSubTab? = null,
+    val notesSubTab: NotesSubTab? = null,
+)
+
 /**
- * 單一深連結映射函式（R2 相容保證）：所有既有通知、Widget、教學跳轉不中斷。
+ * 單一深連結映射函式（R2 / #662 D1 相容保證）：所有既有通知、Widget、教學跳轉 100% 不中斷。
  * 既有字串契約（DailySummaryPolicy.TAB_STATS、ReminderWidgetProvider.TAB_NOTES、
- * BriefingScheduler.TAB_ASSISTANT、"memory"、"partner"）完全不變。
+ * BriefingScheduler.TAB_ASSISTANT、"memory"、"partner"、"link"）全數保留映射。
  */
-private fun mapLegacyTabExtra(raw: String?): Pair<MainTab, InsightSubTab?>? = when (raw) {
-    DailySummaryPolicy.TAB_STATS -> MainTab.INSIGHT to InsightSubTab.STATS
-    "partner" -> MainTab.INSIGHT to InsightSubTab.PARTNER
-    "insight" -> MainTab.INSIGHT to null
-    com.phantom.checker.widget.ReminderWidgetProvider.TAB_NOTES -> MainTab.NOTES to null
-    "memory" -> MainTab.MEMORY to null
-    com.phantom.checker.service.BriefingScheduler.TAB_ASSISTANT -> MainTab.ASSISTANT to null
+private fun mapLegacyTabExtra(raw: String?): LegacyTabRoute? = when (raw) {
+    DailySummaryPolicy.TAB_STATS -> LegacyTabRoute(MainTab.INSIGHT, insightSubTab = InsightSubTab.STATS)
+    "partner" -> LegacyTabRoute(MainTab.INSIGHT, insightSubTab = InsightSubTab.PARTNER)
+    "insight" -> LegacyTabRoute(MainTab.INSIGHT)
+    com.phantom.checker.widget.ReminderWidgetProvider.TAB_NOTES -> LegacyTabRoute(MainTab.NOTES, notesSubTab = NotesSubTab.NOTES)
+    "memory" -> LegacyTabRoute(MainTab.NOTES, notesSubTab = NotesSubTab.MEMORY)
+    com.phantom.checker.service.BriefingScheduler.TAB_ASSISTANT -> LegacyTabRoute(MainTab.ASSISTANT)
     else -> null
 }
 
@@ -443,14 +483,20 @@ internal val LinkDevicesIcon: ImageVector by lazy {
     }.build()
 }
 
-/** #466 底部導覽 5 → 6（新增桌面端「連線」分頁） */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+val LocalSharedTransitionScope = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+
+/** #662 D1 方案 A：底部導覽 6 → 4（MESSAGES / ASSISTANT / NOTES(含 Memory 子分頁) / INSIGHT(PARTNER+STATS)） */
 private enum class MainTab(@StringRes val titleRes: Int) {
     MESSAGES(R.string.common_messages),
     ASSISTANT(R.string.common_assistant),
     NOTES(R.string.common_notes),
-    MEMORY(R.string.common_memory),
-    INSIGHT(R.string.common_insight),
-    LINK(R.string.common_link)
+    INSIGHT(R.string.common_insight)
+}
+
+private enum class NotesSubTab(@StringRes val titleRes: Int) {
+    NOTES(R.string.notes_subtab_notes),
+    MEMORY(R.string.notes_subtab_memory)
 }
 
 private enum class InsightSubTab(@StringRes val titleRes: Int) {
@@ -463,7 +509,12 @@ private enum class InsightSubTab(@StringRes val titleRes: Int) {
 private fun PhantomCheckApp(
     requestedTab: MainTab? = null,
     requestedInsightSubTab: InsightSubTab? = null,
+    requestedNotesSubTab: NotesSubTab? = null,
+    requestedQuickNewNote: Boolean = false,
+    requestedOpenLink: Boolean = false,
     onConsumedRequestedTab: () -> Unit = {},
+    onConsumedQuickNewNote: () -> Unit = {},
+    onConsumedOpenLink: () -> Unit = {},
     requestedEditTodoId: Long? = null,
     onConsumedEditTodoId: () -> Unit = {},
     requestedBriefingMsgId: Long? = null,
@@ -479,7 +530,11 @@ private fun PhantomCheckApp(
     val assistantSnackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MainTab.MESSAGES) }
+    var notesSubTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(NotesSubTab.NOTES) }
     var insightSubTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(InsightSubTab.PARTNER) }
+    var showActionCenterSheet by remember { mutableStateOf(false) }
+    // #662 D2-A：同 Activity 內 MessageDetailOverlay（保留 MessageDetailActivity 給通知/Widget/外部呼叫）
+    var overlayMessageId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     var requestedMemoryFilter by remember { mutableStateOf<String?>(null) }
     val saveableStateHolder = rememberSaveableStateHolder()
     var showSearchBar by remember { mutableStateOf(false) }
@@ -490,13 +545,23 @@ private fun PhantomCheckApp(
     var lastLoadedFilter by remember { mutableStateOf<MessageFilter?>(null) }
     var lastLoadedRefreshTrigger by remember { mutableIntStateOf(-1) }
 
-    LaunchedEffect(requestedTab, requestedInsightSubTab) {
+    LaunchedEffect(requestedTab, requestedInsightSubTab, requestedNotesSubTab) {
         if (requestedTab != null) {
             selectedTab = requestedTab
             if (requestedInsightSubTab != null) {
                 insightSubTab = requestedInsightSubTab
             }
+            if (requestedNotesSubTab != null) {
+                notesSubTab = requestedNotesSubTab
+            }
             onConsumedRequestedTab()
+        }
+    }
+
+    LaunchedEffect(requestedOpenLink) {
+        if (requestedOpenLink) {
+            onConsumedOpenLink()
+            ctx.startActivity(Intent(ctx, LinkHubActivity::class.java))
         }
     }
 
@@ -609,6 +674,7 @@ private fun PhantomCheckApp(
     }
 
     val haptic = rememberPhantomHaptic()
+    val hapticPattern = rememberPhantomHapticPattern()
 
     // 新手引導狀態
     var onboardingCompleted by remember { mutableStateOf(PhantomPrefs.isOnboardingCompleted(appCtx)) }
@@ -650,8 +716,14 @@ private fun PhantomCheckApp(
         if (!onboardingCompleted && postNotificationPromptDone) {
             selectedTab = when (onboardingStep) {
                 OnboardingStep.AI_ASSISTANT -> MainTab.ASSISTANT
-                OnboardingStep.NOTES_TAB -> MainTab.NOTES
-                OnboardingStep.MEMORY_TAB -> MainTab.MEMORY
+                OnboardingStep.NOTES_TAB -> {
+                    notesSubTab = NotesSubTab.NOTES
+                    MainTab.NOTES
+                }
+                OnboardingStep.MEMORY_TAB -> {
+                    notesSubTab = NotesSubTab.MEMORY
+                    MainTab.NOTES
+                }
                 OnboardingStep.INSIGHT_TAB -> {
                     insightSubTab = InsightSubTab.PARTNER
                     MainTab.INSIGHT
@@ -922,9 +994,7 @@ private fun PhantomCheckApp(
                         }
                     }
                     MainTab.ASSISTANT -> MainLoadSnapshot.NoOp
-                    MainTab.MEMORY -> MainLoadSnapshot.NoOp
                     MainTab.NOTES -> MainLoadSnapshot.NoOp
-                    MainTab.LINK -> MainLoadSnapshot.NoOp
                     MainTab.INSIGHT -> if (insightSubTab == InsightSubTab.STATS) {
                         val summary = db.aiSummaryDao().latest()
                         val cal = Calendar.getInstance().apply {
@@ -1566,7 +1636,7 @@ private fun PhantomCheckApp(
                     OutlinedButton(
                         onClick = {
                             messageSheetTarget = null
-                            ctx.startActivity(MessageDetailActivity.createIntent(ctx, msg.id))
+                            overlayMessageId = msg.id
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1879,7 +1949,7 @@ private fun PhantomCheckApp(
                             glassState = glassState,
                             compact = isCompactTabBar,
                             onSelect = { index ->
-                                haptic(HapticFeedbackType.TextHandleMove)
+                                hapticPattern(PhantomHapticPattern.TAB_SWITCH)
                                 selectedTab = MainTab.entries[index]
                             },
                             tabs = {
@@ -1888,9 +1958,7 @@ private fun PhantomCheckApp(
                                         MainTab.MESSAGES -> Icons.Default.Email
                                         MainTab.ASSISTANT -> AutoAwesomeIcon
                                         MainTab.NOTES -> Icons.Default.Edit
-                                        MainTab.MEMORY -> MemoryIcon
                                         MainTab.INSIGHT -> Icons.Default.Person
-                                        MainTab.LINK -> LinkDevicesIcon
                                     }
                                     val tabLabel = stringResource(tab.titleRes)
                                     val itemModifier = Modifier
@@ -1899,13 +1967,11 @@ private fun PhantomCheckApp(
                                             val rect = coords.boundsInRoot()
                                             when (tab) {
                                                 MainTab.ASSISTANT -> targetBounds = targetBounds + (OnboardingTargets.AI_ASSISTANT_TAB to rect)
-                                                MainTab.MEMORY -> targetBounds = targetBounds + (OnboardingTargets.MEMORY_TAB to rect)
                                                 MainTab.NOTES -> targetBounds = targetBounds + (OnboardingTargets.NOTES_TAB to rect)
                                                 MainTab.INSIGHT -> targetBounds = targetBounds +
                                                     (OnboardingTargets.PARTNER_TAB to rect) +
                                                     (OnboardingTargets.STATS_TAB to rect)
                                                 MainTab.MESSAGES -> Unit
-                                                MainTab.LINK -> Unit
                                             }
                                         }
                                     val customIcon: (@Composable () -> Unit)? = if (tab == MainTab.INSIGHT && partnerAvatarBitmap != null) {
@@ -1920,7 +1986,7 @@ private fun PhantomCheckApp(
                                     LiquidGlassTabBarItem(
                                         selected = selectedTab == tab,
                                         onClick = {
-                                            haptic(HapticFeedbackType.TextHandleMove)
+                                            hapticPattern(PhantomHapticPattern.TAB_SWITCH)
                                             selectedTab = tab
                                         },
                                         icon = icon,
@@ -1973,6 +2039,9 @@ private fun PhantomCheckApp(
             glassState = glassState,
             modifier = Modifier.fillMaxSize()
         ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalActiveOverlayMessageId provides overlayMessageId
+        ) {
         Row(modifier = Modifier.fillMaxSize()) {
             // D7：大螢幕（≥600dp）導覽軌取代底欄
             if (isExpandedWidth && !isMultiSelectMode) {
@@ -1989,14 +2058,12 @@ private fun PhantomCheckApp(
                             MainTab.MESSAGES -> Icons.Default.Email
                             MainTab.ASSISTANT -> AutoAwesomeIcon
                             MainTab.NOTES -> Icons.Default.Edit
-                            MainTab.MEMORY -> MemoryIcon
                             MainTab.INSIGHT -> Icons.Default.Person
-                            MainTab.LINK -> LinkDevicesIcon
                         }
                         NavigationRailItem(
                             selected = selectedTab == tab,
                             onClick = {
-                                haptic(HapticFeedbackType.TextHandleMove)
+                                hapticPattern(PhantomHapticPattern.TAB_SWITCH)
                                 selectedTab = tab
                             },
                             icon = { Icon(icon, contentDescription = stringResource(tab.titleRes)) },
@@ -2039,52 +2106,100 @@ private fun PhantomCheckApp(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.width(4.dp))
+                    val searchMotionOn = rememberMotionEnabled()
                     if (screenWidthDp >= 360) {
-                        Surface(
-                            onClick = { showSearchBar = true },
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        AnimatedContent(
+                            targetState = showSearchBar,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(40.dp)
-                                .widthIn(min = 120.dp)
-                                .onGloballyPositioned { coords ->
-                                    targetBounds = targetBounds + (OnboardingTargets.SEARCH_PILL to coords.boundsInRoot())
+                                .widthIn(min = 120.dp),
+                            transitionSpec = {
+                                if (searchMotionOn) {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                } else {
+                                    androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None
                                 }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = stringResource(R.string.common_open_global_search),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (searchQuery.isNotBlank()) searchQuery else stringResource(R.string.main_s_b11f3c),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (searchQuery.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            },
+                            label = "search_capsule_shared",
+                        ) { isSearchOpen ->
+                            if (!isSearchOpen) {
+                                Surface(
+                                    onClick = { showSearchBar = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .phantomSharedBounds(
+                                            key = PhantomSharedKeys.GLOBAL_SEARCH_CAPSULE,
+                                            animatedVisibilityScope = this@AnimatedContent,
+                                            motionEnabled = searchMotionOn,
+                                        )
+                                        .fillMaxSize()
+                                        .onGloballyPositioned { coords ->
+                                            targetBounds = targetBounds + (OnboardingTargets.SEARCH_PILL to coords.boundsInRoot())
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = stringResource(R.string.common_open_global_search),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (searchQuery.isNotBlank()) searchQuery else stringResource(R.string.main_s_b11f3c),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (searchQuery.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.fillMaxSize())
                             }
                         }
                     } else {
                         Spacer(Modifier.weight(1f))
-                        IconButton(
-                            onClick = { showSearchBar = true },
-                            modifier = Modifier
-                                .size(AuroraTokens.MinTouchTarget)
-                                .onGloballyPositioned { coords ->
-                                    targetBounds = targetBounds + (OnboardingTargets.SEARCH_PILL to coords.boundsInRoot())
+                        AnimatedContent(
+                            targetState = showSearchBar,
+                            modifier = Modifier.size(AuroraTokens.MinTouchTarget),
+                            transitionSpec = {
+                                if (searchMotionOn) {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                } else {
+                                    androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None
                                 }
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = stringResource(R.string.common_open_global_search))
+                            },
+                            label = "search_icon_shared",
+                        ) { isSearchOpen ->
+                            if (!isSearchOpen) {
+                                IconButton(
+                                    onClick = { showSearchBar = true },
+                                    modifier = Modifier
+                                        .phantomSharedBounds(
+                                            key = PhantomSharedKeys.GLOBAL_SEARCH_CAPSULE,
+                                            animatedVisibilityScope = this@AnimatedContent,
+                                            motionEnabled = searchMotionOn,
+                                        )
+                                        .size(AuroraTokens.MinTouchTarget)
+                                        .onGloballyPositioned { coords ->
+                                            targetBounds = targetBounds + (OnboardingTargets.SEARCH_PILL to coords.boundsInRoot())
+                                        }
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = stringResource(R.string.common_open_global_search))
+                                }
+                            } else {
+                                Spacer(Modifier.size(AuroraTokens.MinTouchTarget))
+                            }
                         }
                     }
                     Box {
@@ -2177,6 +2292,18 @@ private fun PhantomCheckApp(
                         RookieChecklistStore.dismissMessagesCard(appCtx)
                         rookieMessagesCardDismissed = true
                     }
+                )
+            }
+
+            if (selectedTab == MainTab.MESSAGES && !isMultiSelectMode) {
+                Spacer(Modifier.height(6.dp))
+                com.phantom.checker.ui.home.ActionCenterStrip(
+                    riskCountToday = todayScamCount,
+                    hasPermissionIssue = !isListenerEnabled || !isBatteryWhitelistOk,
+                    onOpenLinkHub = { ctx.startActivity(Intent(ctx, LinkHubActivity::class.java)) },
+                    onOpenScamCenter = { ctx.startActivity(Intent(ctx, ScamCenterActivity::class.java)) },
+                    onOpenPermissionHub = { ctx.startActivity(Intent(ctx, PermissionHubActivity::class.java)) },
+                    onOpenActionCenter = { showActionCenterSheet = true },
                 )
             }
 
@@ -2339,7 +2466,7 @@ private fun PhantomCheckApp(
                             }
                         },
                         onOpenMessageDetail = { msg ->
-                            ctx.startActivity(MessageDetailActivity.createIntent(ctx, msg.id))
+                            overlayMessageId = msg.id
                         },
                         onLongPressMessage = { msg ->
                             haptic(HapticFeedbackType.LongPress)
@@ -2395,7 +2522,8 @@ private fun PhantomCheckApp(
                                 },
                                 onOpenMemoryWithFilter = { filterKey ->
                                     requestedMemoryFilter = filterKey
-                                    selectedTab = MainTab.MEMORY
+                                    notesSubTab = NotesSubTab.MEMORY
+                                    selectedTab = MainTab.NOTES
                                 },
                                 isSearchActive = showSearchBar,
                                 onToggleSearch = {
@@ -2416,44 +2544,79 @@ private fun PhantomCheckApp(
                             )
                         }
                     }
-                    MainTab.MEMORY -> MemoryTab(
-                        glassState = glassState,
-                        onOpenMessageDetail = { messageId ->
-                            ctx.startActivity(MessageDetailActivity.createIntent(ctx, messageId))
-                        },
-                        onOpenMemorySettings = {
-                            ctx.startActivity(
-                                Intent(ctx, SettingsActivity::class.java).apply {
-                                    putExtra("highlight_card_key", "memory_assistant")
+                    MainTab.NOTES -> Column(modifier = Modifier.fillMaxSize()) {
+                        PhantomSecondaryTabRow(
+                            tabs = NotesSubTab.entries.map { stringResource(it.titleRes) },
+                            selectedIndex = notesSubTab.ordinal,
+                            onSelect = { idx ->
+                                hapticPattern(PhantomHapticPattern.TAB_SWITCH)
+                                notesSubTab = NotesSubTab.entries[idx]
+                            },
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .onGloballyPositioned { coords ->
+                                    targetBounds = targetBounds + (OnboardingTargets.MEMORY_TAB to coords.boundsInRoot())
                                 }
-                            )
-                        },
-                        onShowMessage = { msg ->
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                        },
-                        initialFilterKey = requestedMemoryFilter,
-                        onConsumedInitialFilter = { requestedMemoryFilter = null }
-                    )
-                    MainTab.NOTES -> NotesTab(
-                        glassState = glassState,
-                        initialEditTodoId = requestedEditTodoId,
-                        onConsumedEditTodoId = onConsumedEditTodoId,
-                        onOpenMessageDetail = { messageId ->
-                            ctx.startActivity(MessageDetailActivity.createIntent(ctx, messageId))
-                        },
-                        onShowMessage = { msg ->
-                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                        },
-                        onReportBounds = { key, rect ->
-                            targetBounds = targetBounds + (key to rect)
+                        )
+                        AnimatedContent(
+                            targetState = notesSubTab,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            transitionSpec = {
+                                val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                (fadeIn(
+                                    animationSpec = tween(220, delayMillis = 60, easing = PhantomMotion.EmphasizedDecelerate)
+                                ) + slideInHorizontally(
+                                    animationSpec = tween(260, easing = PhantomMotion.EmphasizedDecelerate)
+                                ) { full -> dir * full / 12 })
+                                    .togetherWith(fadeOut(animationSpec = tween(110)))
+                                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+                            },
+                            label = "notesSubTabContent"
+                        ) { sub ->
+                            when (sub) {
+                                NotesSubTab.NOTES -> NotesTab(
+                                    glassState = glassState,
+                                    initialEditTodoId = requestedEditTodoId,
+                                    onConsumedEditTodoId = onConsumedEditTodoId,
+                                    initialQuickNewNote = requestedQuickNewNote,
+                                    onConsumedQuickNewNote = onConsumedQuickNewNote,
+                                    onOpenMessageDetail = { messageId ->
+                                        overlayMessageId = messageId
+                                    },
+                                    onShowMessage = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    onReportBounds = { key, rect ->
+                                        targetBounds = targetBounds + (key to rect)
+                                    }
+                                )
+                                NotesSubTab.MEMORY -> MemoryTab(
+                                    glassState = glassState,
+                                    onOpenMessageDetail = { messageId ->
+                                        overlayMessageId = messageId
+                                    },
+                                    onOpenMemorySettings = {
+                                        ctx.startActivity(
+                                            Intent(ctx, SettingsActivity::class.java).apply {
+                                                putExtra("highlight_card_key", "memory_assistant")
+                                            }
+                                        )
+                                    },
+                                    onShowMessage = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                    initialFilterKey = requestedMemoryFilter,
+                                    onConsumedInitialFilter = { requestedMemoryFilter = null }
+                                )
+                            }
                         }
-                    )
+                    }
                     MainTab.INSIGHT -> Column(modifier = Modifier.fillMaxSize()) {
                         PhantomSecondaryTabRow(
                             tabs = InsightSubTab.entries.map { stringResource(it.titleRes) },
                             selectedIndex = insightSubTab.ordinal,
                             onSelect = { idx ->
-                                haptic(HapticFeedbackType.TextHandleMove)
+                                hapticPattern(PhantomHapticPattern.TAB_SWITCH)
                                 insightSubTab = InsightSubTab.entries[idx]
                             },
                             modifier = Modifier.padding(bottom = 8.dp)
@@ -2500,10 +2663,6 @@ private fun PhantomCheckApp(
                             }
                         }
                     }
-                    MainTab.LINK -> com.phantom.checker.ui.link.LinkHubContent(
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    )
                 }
               }
             }
@@ -2511,7 +2670,23 @@ private fun PhantomCheckApp(
             }
         }
         }
+        }
     }
+
+        com.phantom.checker.ui.home.ActionCenterBottomSheet(
+            visible = showActionCenterSheet,
+            riskCountToday = todayScamCount,
+            onDismiss = { showActionCenterSheet = false },
+            onOpenScamCenter = { ctx.startActivity(Intent(ctx, ScamCenterActivity::class.java)) },
+            onOpenLinkHub = { ctx.startActivity(Intent(ctx, LinkHubActivity::class.java)) },
+            onOpenPermissionHub = { ctx.startActivity(Intent(ctx, PermissionHubActivity::class.java)) },
+            onOpenTagManagement = { ctx.startActivity(Intent(ctx, TagManagementActivity::class.java)) },
+            onOpenMemorySubTab = {
+                notesSubTab = NotesSubTab.MEMORY
+                selectedTab = MainTab.NOTES
+            },
+            onOpenSettings = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) },
+        )
 
         val overlayResults = remember(searchResults, searchRiskFilter) {
             when (searchRiskFilter) {
@@ -2523,11 +2698,9 @@ private fun PhantomCheckApp(
         }
         val defaultSearchScope = when (selectedTab) {
             MainTab.MESSAGES -> GlobalSearchScope.ALL
-            MainTab.NOTES -> GlobalSearchScope.NOTES
-            MainTab.MEMORY -> GlobalSearchScope.MEMORY
+            MainTab.NOTES -> if (notesSubTab == NotesSubTab.MEMORY) GlobalSearchScope.MEMORY else GlobalSearchScope.NOTES
             MainTab.INSIGHT -> GlobalSearchScope.ALL
             MainTab.ASSISTANT -> GlobalSearchScope.ALL
-            MainTab.LINK -> GlobalSearchScope.ALL
         }
         PhantomGlobalSearchOverlay(
             visible = showSearchBar,
@@ -2542,7 +2715,7 @@ private fun PhantomCheckApp(
             activeFilterKeywords = activeFilterKeywords,
             isLoadingMessages = isLoading,
             onOpenMessageDetail = { messageId ->
-                ctx.startActivity(MessageDetailActivity.createIntent(ctx, messageId))
+                overlayMessageId = messageId
             },
             onOpenSettings = { settingId, legacyCardKey ->
                 ctx.startActivity(
@@ -2560,8 +2733,14 @@ private fun PhantomCheckApp(
                 onboardingCompleted = false
                 onboardingStep = OnboardingStep.PERMISSION
             },
-            onOpenMemoryTab = { selectedTab = MainTab.MEMORY },
-            onOpenNotesTab = { selectedTab = MainTab.NOTES },
+            onOpenMemoryTab = {
+                notesSubTab = NotesSubTab.MEMORY
+                selectedTab = MainTab.NOTES
+            },
+            onOpenNotesTab = {
+                notesSubTab = NotesSubTab.NOTES
+                selectedTab = MainTab.NOTES
+            },
             onAiMessageSearch = { q ->
                 showSearchBar = false
                 selectedTab = MainTab.ASSISTANT
@@ -2588,6 +2767,39 @@ private fun PhantomCheckApp(
                         detectTapGestures { tabBarVisible = true }
                     }
             )
+        }
+
+        // #668 / #662 D2-A：同 Activity 內 MessageDetailOverlay（真 SharedTransitionLayout 頭像＋卡片共享元素轉場；ANIMATOR_DURATION_SCALE=0 直接 snap() 靜態跳轉）
+        val detailMotionOn = rememberMotionEnabled()
+        var lastOverlayMessageId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+        if (overlayMessageId != null) {
+            lastOverlayMessageId = overlayMessageId
+        }
+        androidx.activity.compose.BackHandler(enabled = overlayMessageId != null) {
+            overlayMessageId = null
+        }
+        AnimatedVisibility(
+            visible = overlayMessageId != null,
+            enter = if (detailMotionOn) fadeIn(tween(180)) else androidx.compose.animation.EnterTransition.None,
+            exit = if (detailMotionOn) fadeOut(tween(140)) else androidx.compose.animation.ExitTransition.None,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val activeId = overlayMessageId ?: lastOverlayMessageId
+            if (activeId != null) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalDetailAnimatedVisibilityScope provides this@AnimatedVisibility
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        MessageDetailScreen(
+                            messageId = activeId,
+                            onBack = { overlayMessageId = null },
+                        )
+                    }
+                }
+            }
         }
 
         if (showRookieIntro) {
