@@ -3419,9 +3419,11 @@ fun ChatAssistantTab(
                                             Spacer(modifier = Modifier.height(3.dp))
                                             Text(
                                                 text = bubbleTimeText,
-                                                fontSize = 10.sp,
-                                                lineHeight = 12.sp,
-                                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.76f),
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp,
+                                                color = MaterialTheme.colorScheme.onPrimary.copy(
+                                                    alpha = if (LocalHighContrast.current) 1.0f else 0.90f
+                                                ),
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 modifier = Modifier.align(Alignment.End)
@@ -3440,31 +3442,17 @@ fun ChatAssistantTab(
                                         PhantomPrefs.markBriefingReadOnce(appCtx, msg.id)
                                     }
                                 }
+                                val assistantDisplayName = if (assistantName == PhantomPrefs.DEFAULT_ASSISTANT_NAME) {
+                                    stringResource(R.string.chat_s_8dd976)
+                                } else {
+                                    assistantName
+                                }
                                 Column(
                                     modifier = Modifier.widthIn(max = assistantBubbleMaxWidth),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(start = 4.dp)
-                                    ) {
-                                        AssistantAvatarCircle(
-                                            avatarBitmap = assistantAvatar,
-                                            assistantName = assistantName,
-                                            size = 22.dp
-                                        )
-                                        Text(
-                                            text = assistantName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                     com.phantom.checker.ui.chat.ChatWorkbenchAiBlock(
-                                        assistantName = assistantName,
+                                        assistantName = assistantDisplayName,
                                         modelBadge = activeProfile?.model?.takeIf { it.isNotBlank() },
                                         timestampText = if (showBubbleTimestamp) {
                                             PhantomPrefs.formatMessageTime(ctx, msg.createdAt, includeDate = false)
@@ -3479,7 +3467,7 @@ fun ChatAssistantTab(
                                         avatarSlot = {
                                             AssistantAvatarCircle(
                                                 avatarBitmap = assistantAvatar,
-                                                assistantName = assistantName,
+                                                assistantName = assistantDisplayName,
                                                 size = 22.dp,
                                             )
                                         },
@@ -3509,9 +3497,9 @@ fun ChatAssistantTab(
                                             ) {
                                                 Text(
                                                     text = bubbleTimeText,
-                                                    fontSize = 10.sp,
-                                                    lineHeight = 12.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 14.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     softWrap = false
                                                 )
