@@ -1151,62 +1151,157 @@ internal fun NotesTab(
         val notesSettingsVersion by PhantomSettingsBus.version.collectAsState()
         val noteLayout = remember(notesSettingsVersion) { PhantomPrefs.getNoteCardLayoutMode(ctx) }
         val todoSectionCollapsed = remember { mutableStateOf(PhantomPrefs.isNotesTodoCollapsed(ctx)) }
+        // #697 行事曆收合狀態提升至搜尋列，展開內容仍於原位置下方呈現
+        var calendarExpanded by remember { mutableStateOf(false) }
+        val calendarHasPerm = remember(notesSettingsVersion) {
+            com.phantom.checker.util.CalendarBridge.hasReadPermission(appCtx)
+        }
+        val calendarSelectedIds = remember(notesSettingsVersion) {
+            PhantomPrefs.getSelectedCalendarIds(appCtx)
+        }
+        val calendarIsReady = calendarHasPerm && calendarSelectedIds.isNotEmpty()
+        val useTopBarFlowRow = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.3f
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 0. 搜尋膠囊列（待辦與記事共用入口）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        val calendarEntryPill: @Composable () -> Unit = {
+            val calPillShape = remember { RoundedCornerShape(18.dp) }
+            val calStatusDesc = if (calendarIsReady) {
+                stringResource(R.string.notes_s_3366b0, calendarSelectedIds.size)
+            } else {
+                stringResource(R.string.notes_s_5c7b7b)
+            }
+            val calActionDesc = if (calendarExpanded) {
+                stringResource(R.string.notes_s_84a18c)
+            } else {
+                stringResource(R.string.notes_s_d46f99)
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { calendarExpanded = !calendarExpanded }
+                    )
+                    .semantics { contentDescription = "$calStatusDesc · $calActionDesc" },
+                contentAlignment = Alignment.Center
             ) {
-                PhantomSearchBarPill(
-                    glassState = glassState,
-                    query = notesSearchQuery,
-                    placeholder = stringResource(R.string.notes_s_93d32e),
-                    onClick = { showNotesSearch = true }
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = { showMemoRulesPanel = !showMemoRulesPanel },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .onGloballyPositioned { coords ->
-                                onReportBounds(OnboardingTargets.MEMO_RULES_AREA, coords.boundsInRoot())
-                            }
-                    ) {
-                        Icon(
-                            imageVector = TuneIcon,
-                            contentDescription = stringResource(R.string.notes_s_d62f26),
-                            tint = if (showMemoRulesPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier
+                        .pressableScale(0.96f, calPillShape)
+                        .heightIn(min = 36.dp)
+                        .phantomGlassSurface(
+                            state = glassState,
+                            fallbackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                            cornerRadius = 18.dp
                         )
-                    }
-                    if (memoRules.isNotEmpty()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 4.dp, end = 4.dp)
-                        ) {
-                            Text(
-                                text = if (memoRules.size > 99) "99+" else "${memoRules.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
+                        .clip(calPillShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (calendarIsReady) "📅 ${calendarSelectedIds.size}" else "📅 0",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    PhantomChevron(
+                        expanded = calendarExpanded,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        val memoRulesButton: @Composable () -> Unit = {
+            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                IconButton(
+                    onClick = { showMemoRulesPanel = !showMemoRulesPanel },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .onGloballyPositioned { coords ->
+                            onReportBounds(OnboardingTargets.MEMO_RULES_AREA, coords.boundsInRoot())
                         }
+                ) {
+                    Icon(
+                        imageVector = TuneIcon,
+                        contentDescription = stringResource(R.string.notes_s_d62f26),
+                        tint = if (showMemoRulesPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (memoRules.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 4.dp)
+                    ) {
+                        Text(
+                            text = if (memoRules.size > 99) "99+" else "${memoRules.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
                     }
                 }
             }
+        }
 
-            Spacer(Modifier.height(10.dp))
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 0. 搜尋膠囊列（待辦與記事共用入口；#697 中間空位放置行事曆緊湊入口，窄幅/大字體退回 FlowRow）
+            if (useTopBarFlowRow) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    PhantomSearchBarPill(
+                        glassState = glassState,
+                        query = notesSearchQuery,
+                        placeholder = stringResource(R.string.notes_s_93d32e),
+                        onClick = { showNotesSearch = true }
+                    )
+                    calendarEntryPill()
+                    memoRulesButton()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PhantomSearchBarPill(
+                        glassState = glassState,
+                        query = notesSearchQuery,
+                        placeholder = stringResource(R.string.notes_s_93d32e),
+                        onClick = { showNotesSearch = true },
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        calendarEntryPill()
+                    }
+                    memoRulesButton()
+                }
+            }
 
-            // #373 本機行事曆區（日／週／月檢視；零勾選時顯示導引卡直達設定，絕不靜默空白）
-            LocalCalendarSectionCard(
-                glassState = glassState,
-                settingsVersion = notesSettingsVersion
-            )
+            // #373/#697 本機行事曆區：收合且已就緒時僅佔搜尋列一行；展開或零勾選導引時於原位置下方呈現
+            if (!calendarIsReady || calendarExpanded) {
+                Spacer(Modifier.height(10.dp))
+                LocalCalendarSectionCard(
+                    glassState = glassState,
+                    settingsVersion = notesSettingsVersion,
+                    expanded = calendarExpanded,
+                    onExpandedChange = { calendarExpanded = it }
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -1942,7 +2037,13 @@ internal fun NotesTab(
         }
 
         val panelWidth = minOf(340.dp, maxWidth * 0.9f)
-        val panelMaxHeight = maxHeight * 0.6f
+        val panelMaxHeight = maxHeight * 0.65f
+        val autoSkipWhitelist = remember(notesSettingsVersion) {
+            PhantomPrefs.getAutoSkipAiWhitelist(appCtx)
+        }
+        var showExcludeAppPicker by remember { mutableStateOf(false) }
+        var recentAppsForExclude by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+
         AnimatedVisibility(
             visible = showMemoRulesPanel,
             enter = expandHorizontally(
@@ -1982,13 +2083,46 @@ internal fun NotesTab(
                         Text(
                             text = stringResource(R.string.notes_s_5d095e, memoRules.size),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
                         )
-                        OutlinedButton(
-                            onClick = { showManualMemoRuleDialog = true },
-                            modifier = Modifier.pressableScale()
-                        ) {
-                            Text(stringResource(R.string.common_manual_add))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val apps = withContext(Dispatchers.IO) {
+                                            val fromMsgs = db.messageDao().recent()
+                                                .filter { it.packageName.isNotBlank() }
+                                                .map { it.packageName to it.appLabel.ifBlank { it.packageName } }
+                                            val fromRules = memoRules
+                                                .filter { !it.packageName.isNullOrBlank() }
+                                                .map { it.packageName!! to it.packageName }
+                                            (fromMsgs + fromRules)
+                                                .distinctBy { it.first }
+                                                .sortedBy { it.second.lowercase(Locale.ROOT) }
+                                        }
+                                        recentAppsForExclude = apps
+                                        showExcludeAppPicker = true
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.pressableScale()
+                            ) {
+                                Text(
+                                    stringResource(R.string.memo_exclude_app_picker_btn),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showManualMemoRuleDialog = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.pressableScale()
+                            ) {
+                                Text(
+                                    stringResource(R.string.common_manual_add),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
                     }
                     Text(
@@ -2049,19 +2183,21 @@ internal fun NotesTab(
                             }
                         }
                     }
-                    if (memoRules.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.notes_s_53c20d),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (memoRules.isEmpty()) {
+                            item(key = "memo_rules_empty") {
+                                Text(
+                                    text = stringResource(R.string.notes_s_53c20d),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
                             items(memoRules, key = { "memo_rule_${it.id}" }) { rule ->
                                 val (badgeContainer, badgeContent, badgeText) = when (rule.action) {
                                     com.phantom.checker.data.MemoRuleEntity.ACTION_NOTE -> Triple(
@@ -2149,9 +2285,186 @@ internal fun NotesTab(
                                 }
                             }
                         }
+
+                        // #696 自動不分析白名單管理區（可檢視並一鍵加回 AI 分析）
+                        item(key = "auto_skip_whitelist_header") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                HorizontalDivider()
+                                Text(
+                                    text = stringResource(R.string.auto_skip_whitelist_section_title, autoSkipWhitelist.size),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = stringResource(R.string.auto_skip_whitelist_section_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (autoSkipWhitelist.isEmpty()) {
+                            item(key = "auto_skip_whitelist_empty") {
+                                Text(
+                                    text = stringResource(R.string.auto_skip_whitelist_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            items(autoSkipWhitelist, key = { "auto_skip_${it.signature}" }) { entry ->
+                                val label = entry.titlePreview.ifBlank { entry.appLabel.ifBlank { entry.packageName } }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = com.phantom.checker.ui.phantomSurfaceAlpha(0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.appLabel.ifBlank { entry.packageName },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                PhantomPrefs.removeAutoSkipAiWhitelistEntry(appCtx, entry.signature)
+                                                onShowMessage(resCtx.getString(R.string.auto_skip_whitelist_removed_toast, label))
+                                            }
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.auto_skip_whitelist_remove_btn),
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+
+        if (showExcludeAppPicker) {
+            AlertDialog(
+                onDismissRequest = { showExcludeAppPicker = false },
+                title = { Text(stringResource(R.string.memo_exclude_app_picker_title)) },
+                text = {
+                    if (recentAppsForExclude.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.memo_exclude_app_picker_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(recentAppsForExclude, key = { "exclude_app_${it.first}" }) { (pkg, appName) ->
+                                val existingRule = memoRules.firstOrNull {
+                                    it.action == com.phantom.checker.data.MemoRuleEntity.ACTION_NEVER &&
+                                        it.packageName == pkg &&
+                                        it.sender.isNullOrBlank() &&
+                                        it.keyword.isNullOrBlank() &&
+                                        it.isEnabled
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = appName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (appName != pkg) {
+                                            Text(
+                                                text = pkg,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (existingRule != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        db.memoRuleDao().deleteById(existingRule.id)
+                                                        com.phantom.checker.service.NotificationCollectorService.invalidateRuleCaches()
+                                                    }
+                                                    onShowMessage(resCtx.getString(R.string.memo_exclude_app_removed_toast, appName))
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(stringResource(R.string.memo_exclude_app_action_reinclude), style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        db.memoRuleDao().insert(
+                                                            com.phantom.checker.data.MemoRuleEntity(
+                                                                packageName = pkg,
+                                                                sender = null,
+                                                                keyword = null,
+                                                                action = com.phantom.checker.data.MemoRuleEntity.ACTION_NEVER,
+                                                                isEnabled = true,
+                                                                createdAt = System.currentTimeMillis(),
+                                                                source = com.phantom.checker.data.MemoRuleEntity.SOURCE_MANUAL
+                                                            )
+                                                        )
+                                                        com.phantom.checker.service.NotificationCollectorService.invalidateRuleCaches()
+                                                    }
+                                                    onShowMessage(resCtx.getString(R.string.memo_exclude_app_added_toast, appName))
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(stringResource(R.string.memo_exclude_app_action_exclude), style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showExcludeAppPicker = false }) {
+                        Text(stringResource(R.string.common_close))
+                    }
+                }
+            )
         }
     }
 
@@ -2662,12 +2975,13 @@ private enum class CalendarRangeMode(@StringRes val labelRes: Int, val days: Lon
 @Composable
 private fun LocalCalendarSectionCard(
     glassState: HazeState,
-    settingsVersion: Long
+    settingsVersion: Long,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit
 ) {
     val resCtx = LocalContext.current
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
-    var expanded by remember { mutableStateOf(false) }
     var rangeMode by remember { mutableStateOf(CalendarRangeMode.WEEK) }
     var events by remember { mutableStateOf<List<com.phantom.checker.util.CalendarBridge.CalendarEventInstance>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -2702,7 +3016,7 @@ private fun LocalCalendarSectionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .clickable { onExpandedChange(!expanded) },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {

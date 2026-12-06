@@ -3370,6 +3370,14 @@
     <string name="scheduled_parse_confirm_reply">已為你解析排程內容，請在下方確認卡核對或微調後點擊「確認建立」。</string>
     <string name="scheduled_parse_failed_reply">無法解析此排程的時間或任務內容，請明確說明週期與時間（例如「每天早上 8 點給我科技新聞摘要」）。</string>
     <string name="scheduled_action_exec_failed_body">排程任務「%1$s」本次執行失敗（%2$s），已保留供下次重試。</string>
+    <string name="scheduled_mode_grounded">🌐 聯網模式</string>
+    <string name="scheduled_mode_grounded_with_sources">🌐 聯網模式 · %1$s</string>
+    <string name="scheduled_mode_local_with_reason">📴 本機模式（%1$s）</string>
+    <string name="scheduled_digest_mode_grounded">[🌐 聯網] </string>
+    <string name="scheduled_digest_mode_local">[📴 本機] </string>
+    <string name="scheduled_offline_reason_action_disabled">此排程已關閉聯網</string>
+    <string name="scheduled_offline_reason_global_disabled">排程全域聯網已關閉</string>
+    <string name="scheduled_offline_reason_token_saver">省 token 模式已開啟</string>
     <string name="scheduled_reply_channel_name">排程回覆</string>
     <string name="scheduled_reply_btn">排程傳送</string>
     <string name="scheduled_reply_dialog_title">排程傳送回覆</string>
@@ -3536,4 +3544,23 @@
     <!-- #691 Scheduled Actions Run Now -->
     <string name="scheduled_run_now_btn">立即執行</string>
     <string name="scheduled_run_now_toast">已排入立即執行「%1$s」</string>
+    <!-- #696 重複通知去重、手動排除 App 與自動不分析白名單 -->
+    <string name="memo_exclude_app_btn">排除此 App（不再自動記事／待辦）</string>
+    <string name="memo_reinclude_app_btn">已排除此 App・點此加回</string>
+    <string name="memo_exclude_app_added_toast">已排除「%1$s」不再自動記事／待辦</string>
+    <string name="memo_exclude_app_removed_toast">已將「%1$s」加回自動記事／待辦</string>
+    <string name="memo_exclude_app_picker_btn">排除 App</string>
+    <string name="memo_exclude_app_picker_title">手動排除 App（不再自動記事／待辦）</string>
+    <string name="memo_exclude_app_picker_empty">尚無近期通知 App 可供選擇。</string>
+    <string name="memo_exclude_app_action_exclude">排除</string>
+    <string name="memo_exclude_app_action_reinclude">加回</string>
+    <string name="auto_skip_whitelist_section_title">自動不分析白名單（%1$d）</string>
+    <string name="auto_skip_whitelist_section_desc">反覆出現且未產生新記事／待辦的通知會自動跳過 AI 分析以節省 token（訊息歷史仍照常保存）。</string>
+    <string name="auto_skip_whitelist_empty">尚無自動跳過分析的通知。</string>
+    <string name="auto_skip_whitelist_remove_btn">加回分析</string>
+    <string name="auto_skip_whitelist_removed_toast">已將「%1$s」加回 AI 分析</string>
+    <string name="auto_skip_notif_channel_name">自動不分析白名單通知</string>
+    <string name="auto_skip_notif_title">已自動加入不分析白名單</string>
+    <string name="auto_skip_notif_body">「%1$s・%2$s」7 天內重複 3 次以上且皆無新記事／待辦，之後將自動跳過 AI 分析以節省 token（訊息歷史仍保留）。</string>
+    <string name="auto_skip_notif_undo_action">復原</string>
 </resources>
