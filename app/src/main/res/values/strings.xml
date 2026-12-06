@@ -3459,4 +3459,81 @@
     <string name="health_action_fix">Fix</string>
     <!-- #662 Batch 7: Widget Modernization -->
     <string name="widget_manual_refresh">Refresh widget</string>
+    <!-- #686 Scheduled Actions: View Result -->
+    <string name="scheduled_view_result">View result</string>
+    <!-- #687 Health Connect Data Source Management -->
+    <string name="catalog_health_data_source_title">Health Data Source</string>
+    <string name="catalog_health_data_source_desc">Choose automatic deduplication or a single preferred Health Connect source app</string>
+    <string name="catalog_health_data_source_aliases">health source steps calories duplicate origin mi fitness samsung health</string>
+    <string name="health_source_auto_short">Auto</string>
+    <string name="health_source_auto_title">Auto (Health Connect native deduplication)</string>
+    <string name="health_source_auto_desc">Uses Health Connect priority for steps/distance/sleep; calories and heart rate may sum across multiple sources</string>
+    <string name="health_source_on_device">On-device sensor</string>
+    <string name="health_source_current_fmt">Current: %1$s</string>
+    <string name="health_source_change_btn">Change</string>
+    <string name="health_source_badge_fmt">Source: %1$s</string>
+    <string name="health_source_picker_hint">Sources that wrote health records in the last 30 days. Picking a single app avoids duplicate step/calorie counting.</string>
+    <string name="health_source_loading">Scanning recent health data sources…</string>
+    <string name="health_source_empty">No individual app sources found in the last 30 days.</string>
+    <string name="health_source_multisource_hint">ℹ️ Multiple health sources detected in Auto mode. Calories/heart rate may be summed across sources — tap to pick a single preferred source.</string>
+    <!-- #688 Notes & Todos Batch Management -->
+    <string name="batch_select_item_cd">Select item %1$s</string>
+    <string name="batch_selected_count">%1$d selected</string>
+    <string name="batch_select_all">Select all</string>
+    <string name="batch_select_limit_reached">You can select up to %1$d items at a time</string>
+    <string name="batch_note_color">Color</string>
+    <string name="batch_note_tag">Add tag</string>
+    <string name="batch_delete_notes_title">Delete %1$d notes?</string>
+    <string name="batch_delete_notes_msg">Delete %1$d selected notes? This cannot be undone.</string>
+    <string name="batch_delete_notes_with_auto_msg">Delete %1$d selected notes (including %2$d auto-generated notes)? Related tag links will also be cleared and this cannot be undone.</string>
+    <string name="batch_notes_deleted_toast">Deleted %1$d notes</string>
+    <string name="batch_notes_pinned_toast">Pinned %1$d notes</string>
+    <string name="batch_notes_unpinned_toast">Unpinned %1$d notes</string>
+    <string name="batch_color_notes_title">Set color for %1$d notes</string>
+    <string name="batch_notes_color_updated_toast">Updated color for %1$d notes</string>
+    <string name="batch_tag_notes_title">Add tag to %1$d notes</string>
+    <string name="batch_tag_notes_empty">No tags yet. Create tags in Settings first.</string>
+    <string name="batch_notes_tagged_toast">Added tag "%2$s" to %1$d notes</string>
+    <string name="batch_todo_mark_done">Mark done</string>
+    <string name="batch_todo_mark_undone">Mark pending</string>
+    <string name="batch_todo_postpone_1d">Postpone +1d</string>
+    <string name="batch_delete_todos_title">Delete %1$d todos?</string>
+    <string name="batch_delete_todos_msg">Delete %1$d selected todos and cancel their reminders? This cannot be undone.</string>
+    <string name="batch_todos_deleted_toast">Deleted %1$d todos</string>
+    <string name="batch_todos_completed_toast">Marked %1$d todos done</string>
+    <string name="batch_todos_reopened_toast">Reopened %1$d todos</string>
+    <string name="batch_todos_postponed_toast">Postponed %1$d todos by 1 day</string>
+    <!-- #689 AI Assistant Enhancements -->
+    <string name="catalog_chat_follow_up_chips_enabled_title">Follow-up suggestion chips</string>
+    <string name="catalog_chat_follow_up_chips_enabled_desc">Show 2–3 zero-token local follow-up suggestions after each AI reply</string>
+    <string name="catalog_chat_follow_up_chips_enabled_aliases">follow up suggestions chips chat quick reply ai assistant</string>
+    <string name="chat_reply_superseded_badge">Superseded</string>
+    <string name="chat_action_copy">Copy</string>
+    <string name="chat_action_regenerate">Regenerate</string>
+    <string name="chat_action_quote_followup">Quote</string>
+    <string name="chat_quote_added_toast">Added AI reply to quote bar</string>
+    <string name="chat_action_rerun_scheduled">Rerun now</string>
+    <string name="chat_action_rerun_queued">Scheduled action queued to run now</string>
+    <string name="chat_followup_todo_schedule">Suggest a time slot for these todos</string>
+    <string name="chat_followup_todo_priority">Rank these by priority</string>
+    <string name="chat_followup_calendar_free">Check my free slots today</string>
+    <string name="chat_followup_calendar_prep">List prep steps before the event</string>
+    <string name="chat_followup_risk_verify">How can I verify this safely?</string>
+    <string name="chat_followup_risk_reply">Draft a cautious reply</string>
+    <string name="chat_followup_health_trend">Compare with my 7-day trend</string>
+    <string name="chat_followup_health_habit">Suggest a small daily adjustment</string>
+    <string name="chat_followup_tldr">Summarize in 3 bullet points</string>
+    <string name="chat_followup_action_steps">Give me concrete next steps</string>
+    <string name="chat_followup_save_note">Turn this into a short note</string>
+    <string name="chat_followup_more_detail">Explain in more detail</string>
+    <string name="chat_drawer_search_placeholder">Search chat history…</string>
+    <string name="chat_drawer_search_empty">No matching messages found</string>
+    <string name="chat_export_markdown_btn">Export MD</string>
+    <string name="chat_export_markdown_title">Export conversation as Markdown</string>
+    <string name="chat_export_default_title">PhantomCheck Conversation</string>
+    <string name="chat_export_role_user">You</string>
+    <string name="chat_export_failed_toast">Unable to share conversation</string>
+    <!-- #691 Scheduled Actions Run Now -->
+    <string name="scheduled_run_now_btn">Run now</string>
+    <string name="scheduled_run_now_toast">Queued "%1$s" to run now</string>
 </resources>

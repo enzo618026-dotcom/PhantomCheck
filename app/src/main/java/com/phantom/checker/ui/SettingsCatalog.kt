@@ -162,6 +162,7 @@ object SettingsCatalog {
         SettingSearchItem("calendar_insight_interval_minutes", "hub", R.string.catalog_calendar_insight_interval_minutes_title, R.string.catalog_calendar_insight_interval_minutes_desc, R.string.catalog_calendar_insight_interval_minutes_aliases, page = "AssistantHubActivity"),
         SettingSearchItem("memory_auto_extract_enabled", "hub", R.string.catalog_memory_auto_extract_enabled_title, R.string.catalog_memory_auto_extract_enabled_desc, R.string.catalog_memory_auto_extract_enabled_aliases, page = "AssistantHubActivity"),
         SettingSearchItem("chat_pending_capsules_enabled", "hub", R.string.catalog_chat_pending_capsules_enabled_title, R.string.catalog_chat_pending_capsules_enabled_desc, R.string.catalog_chat_pending_capsules_enabled_aliases, page = "AssistantHubActivity"),
+        SettingSearchItem("chat_follow_up_chips_enabled", "hub", R.string.catalog_chat_follow_up_chips_enabled_title, R.string.catalog_chat_follow_up_chips_enabled_desc, R.string.catalog_chat_follow_up_chips_enabled_aliases, page = "AssistantHubActivity"),
         SettingSearchItem("chat_bubble_timestamp_enabled", "about", R.string.catalog_chat_bubble_timestamp_enabled_title, R.string.catalog_chat_bubble_timestamp_enabled_desc, R.string.catalog_chat_bubble_timestamp_enabled_aliases),
         SettingSearchItem("diary_daily_enabled", "hub", R.string.catalog_diary_daily_enabled_title, R.string.catalog_diary_daily_enabled_desc, R.string.catalog_diary_daily_enabled_aliases, page = "AssistantHubActivity"),
         SettingSearchItem("diary_annotation_in_saver", "hub", R.string.catalog_diary_annotation_in_saver_title, R.string.catalog_diary_annotation_in_saver_desc, R.string.catalog_diary_annotation_in_saver_aliases, page = "AssistantHubActivity"),
@@ -169,6 +170,7 @@ object SettingsCatalog {
         SettingSearchItem("health_briefing_enabled", "hub", R.string.catalog_health_briefing_enabled_title, R.string.catalog_health_briefing_enabled_desc, R.string.catalog_health_briefing_enabled_aliases, page = "PermissionHubActivity"),
         SettingSearchItem("health_soft_invite_enabled", "hub", R.string.catalog_health_soft_invite_enabled_title, R.string.catalog_health_soft_invite_enabled_desc, R.string.catalog_health_soft_invite_enabled_aliases, page = "PermissionHubActivity"),
         SettingSearchItem("health_ai_query_enabled", "hub", R.string.catalog_health_ai_query_enabled_title, R.string.catalog_health_ai_query_enabled_desc, R.string.catalog_health_ai_query_enabled_aliases, page = "PermissionHubActivity"),
+        SettingSearchItem("health_data_source", "hub", R.string.catalog_health_data_source_title, R.string.catalog_health_data_source_desc, R.string.catalog_health_data_source_aliases, page = "PermissionHubActivity"),
         SettingSearchItem("decision_confirm_threshold", "hub", R.string.catalog_decision_confirm_threshold_title, R.string.catalog_decision_confirm_threshold_desc, R.string.catalog_decision_confirm_threshold_aliases, page = "AssistantHubActivity"),
         SettingSearchItem("ai_model_briefing", "ai", R.string.catalog_ai_model_briefing_title, R.string.catalog_ai_model_briefing_desc, R.string.catalog_ai_model_briefing_aliases, page = "ApiKeySettingsActivity"),
         SettingSearchItem("ai_model_diary_annotation", "ai", R.string.catalog_ai_model_diary_annotation_title, R.string.catalog_ai_model_diary_annotation_desc, R.string.catalog_ai_model_diary_annotation_aliases, page = "ApiKeySettingsActivity"),
@@ -233,6 +235,7 @@ object SettingsCatalog {
         "stats_app_share",
         "stats_todo_done",
         "chat_bubble_timestamp_enabled",
+        "chat_follow_up_chips_enabled",
         "diary_daily_enabled",
         "diary_annotation_in_saver",
         "goal_tracking_enabled",
@@ -298,6 +301,7 @@ object SettingsCatalog {
             "stats_app_share",
             "stats_todo_done" -> PhantomPrefs.isStatsCardVisible(appCtx, id)
             "chat_bubble_timestamp_enabled" -> PhantomPrefs.isChatTimestampEnabled(appCtx)
+            "chat_follow_up_chips_enabled" -> PhantomPrefs.isChatFollowUpChipsEnabled(appCtx)
             "diary_daily_enabled" -> PhantomPrefs.isDiaryDailyEnabled(appCtx)
             "diary_annotation_in_saver" -> PhantomPrefs.isDiaryAnnotationInSaverEnabled(appCtx)
             "goal_tracking_enabled" -> PhantomPrefs.isGoalTrackingEnabled(appCtx)
@@ -399,6 +403,7 @@ object SettingsCatalog {
             "stats_app_share",
             "stats_todo_done" -> PhantomPrefs.setStatsCardVisible(appCtx, id, enabled)
             "chat_bubble_timestamp_enabled" -> PhantomPrefs.setChatTimestampEnabled(appCtx, enabled)
+            "chat_follow_up_chips_enabled" -> PhantomPrefs.setChatFollowUpChipsEnabled(appCtx, enabled)
             "diary_daily_enabled" -> {
                 PhantomPrefs.setDiaryDailyEnabled(appCtx, enabled)
                 com.phantom.checker.service.DiaryPolicy.schedule(appCtx)

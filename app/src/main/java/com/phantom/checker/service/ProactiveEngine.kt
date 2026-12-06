@@ -38,6 +38,8 @@ object ProactiveEngine {
 
     const val CHANNEL_ASSISTANT_BRIEFING = "assistant_briefing"
     private const val BRIEFING_SESSION_TITLE = "AI 助手簡報與主動提醒"
+    private val FMT_HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+    private val FMT_MM_DD: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd", Locale.US)
 
     data class MonitorCheckResult(
         val fingerprintChanged: Boolean,
@@ -108,7 +110,7 @@ object ProactiveEngine {
                 val soonKey = "event:${ev.eventId}:$dayKey:soon${leadMinutes}m"
                 if (soonKey !in deliveredMilestones) {
                     val hhmm = Instant.ofEpochMilli(ev.beginMs).atZone(zone)
-                        .format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
+                        .format(FMT_HH_MM)
                     highPriorityParts.add("⏰ 行程即將開始（$hhmm，提前 ${leadMinutes} 分鐘）：${ev.title}")
                     newMilestoneKeys.add(soonKey)
                     if (!conflictThrottled && PhantomPrefs.isProactiveTopicEnabled(appCtx, PhantomPrefs.PROACTIVE_TOPIC_CONFLICT)) {
@@ -410,7 +412,7 @@ object ProactiveEngine {
         }
 
         val templateBody = buildString {
-            appendLine("**$headerTitle**（${today.format(DateTimeFormatter.ofPattern("MM/dd", Locale.US))}）")
+            appendLine("**$headerTitle**（${today.format(FMT_MM_DD)}）")
             if (facts.isEmpty()) {
                 appendLine("目前行程與待辦平穩，沒有緊急項目。")
             } else {
@@ -479,13 +481,19 @@ object ProactiveEngine {
         contentForHash: String,
         milestoneKeys: List<String>,
         dayKey: String,
-        nowMs: Long
+        nowMs: Long,
+        saltHashWithMilestones: Boolean = false
     ): String? {
         if (milestoneKeys.isNotEmpty()) {
             val delivered = PhantomPrefs.getPrunedProactiveMilestones(appCtx, dayKey)
             if (milestoneKeys.all { it in delivered }) return null
         }
-        val hash = sha256Hex(contentForHash.trim())
+        val hashInput = if (saltHashWithMilestones && milestoneKeys.isNotEmpty()) {
+            "${milestoneKeys.joinToString("|")}|${contentForHash.trim()}"
+        } else {
+            contentForHash.trim()
+        }
+        val hash = sha256Hex(hashInput)
         if (PhantomPrefs.isProactiveContentHashRecent(appCtx, hash, nowMs)) {
             return null
         }
@@ -784,29 +792,37 @@ object ProactiveEngine {
         milestoneKeys: List<String> = emptyList(),
         previewOverride: String? = null,
         bypassActiveChatGuard: Boolean = false,
-        topicMeta: Set<String> = emptySet()
+        topicMeta: Set<String> = emptySet(),
+        alwaysWriteToChat: Boolean = false
     ): Long? = withContext(Dispatchers.IO) {
         val appCtx = ctx.applicationContext
         val dayKey = LocalDate.now(ZoneId.systemDefault()).format(DateTimeFormatter.ISO_LOCAL_DATE)
-        if (respectDailyCap &&
+        val capReached = respectDailyCap &&
             PhantomPrefs.getProactiveDailySentCount(appCtx, dayKey) >= PhantomPrefs.getProactiveDailyCap(appCtx)
-        ) {
+        if (!alwaysWriteToChat && capReached) {
             return@withContext null
         }
         val db = AppDatabaseHolder.db(appCtx)
-        // #424 使用者 15 分鐘內有對話不投遞主動訊息，標記 dirty 併入下一輪
-        if (!bypassActiveChatGuard && isUserActivelyChatting(db, nowMs)) {
+        // #424 使用者 15 分鐘內有對話不投遞主動訊息，標記 dirty 併入下一輪（alwaysWriteToChat 不擋聊天室寫入）
+        if (!alwaysWriteToChat && !bypassActiveChatGuard && isUserActivelyChatting(db, nowMs)) {
             PhantomPrefs.setProactiveDirty(appCtx, true)
             return@withContext null
         }
-        val contentHash = shouldAllowProactiveDelivery(appCtx, body, milestoneKeys, dayKey, nowMs)
-            ?: return@withContext null
+        val contentHash = shouldAllowProactiveDelivery(
+            appCtx = appCtx,
+            contentForHash = body,
+            milestoneKeys = milestoneKeys,
+            dayKey = dayKey,
+            nowMs = nowMs,
+            saltHashWithMilestones = alwaysWriteToChat && milestoneKeys.isNotEmpty()
+        ) ?: return@withContext null
         val msgId = writeAssistantMessage(db, body, nowMs)
         val resolvedTopics = topicMeta.ifEmpty { inferTopicsFromMilestones(milestoneKeys) }
         if (resolvedTopics.isNotEmpty()) {
             recordProactiveMessageTopics(appCtx, msgId, resolvedTopics)
         }
-        if (respectDailyCap) {
+        val allowNotificationByCap = !respectDailyCap || !capReached
+        if (respectDailyCap && allowNotificationByCap) {
             PhantomPrefs.incrementProactiveDailySentCount(appCtx, dayKey)
         }
         PhantomPrefs.recordProactiveContentHash(appCtx, contentHash, nowMs)
@@ -818,7 +834,7 @@ object ProactiveEngine {
         } else {
             notifId
         }
-        if (sendNotif && !isInDndWindow(appCtx, nowMs)) {
+        if (sendNotif && allowNotificationByCap && !isInDndWindow(appCtx, nowMs)) {
             postBriefingNotification(
                 ctx = appCtx,
                 notifId = effectiveNotifId,
@@ -857,7 +873,7 @@ object ProactiveEngine {
         nowMs: Long
     ): Long {
         val sessionId = getOrCreateProactiveSessionId(db, nowMs)
-        return db.chatDao().insertMessage(
+        val msgId = db.chatDao().insertMessage(
             ChatMessageEntity(
                 sessionId = sessionId,
                 role = ChatMessageEntity.ROLE_ASSISTANT,
@@ -865,6 +881,8 @@ object ProactiveEngine {
                 createdAt = nowMs
             )
         )
+        DesktopLinkClient.notifyChatChanged("activity", sessionId)
+        return msgId
     }
 
     fun isInDndWindow(ctx: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
